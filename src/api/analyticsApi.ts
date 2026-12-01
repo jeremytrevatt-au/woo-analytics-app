@@ -311,6 +311,7 @@ export async function getStockRecords(
   if (filter.skuStartsWith) params.append("sku_starts_with", filter.skuStartsWith);
   if (filter.skuContains) params.append("sku_contains", filter.skuContains);
   if (filter.skuEndsWith) params.append("sku_ends_with", filter.skuEndsWith);
+  if (filter.skuParts) params.append("sku_parts", filter.skuParts);
   params.append("enabled", filter.stockEnabled);
   if (filter.stockAvgDailyUsageMin) params.append("avg_daily_usage_min", filter.stockAvgDailyUsageMin);
   if (filter.stockAvgDailyUsageMax) params.append("avg_daily_usage_max", filter.stockAvgDailyUsageMax);
@@ -345,6 +346,7 @@ export async function getStocktakeRecords(
   if (filter.skuStartsWith) params.append("sku_starts_with", filter.skuStartsWith);
   if (filter.skuContains) params.append("sku_contains", filter.skuContains);
   if (filter.skuEndsWith) params.append("sku_ends_with", filter.skuEndsWith);
+  if (filter.skuParts) params.append("sku_parts", filter.skuParts);
   if (filter.sortBy) {
     params.append("sort_by", filter.sortBy);
     params.append("sort_dir", filter.sortDir);
@@ -687,6 +689,7 @@ export async function getStockShortages(
   if (filter.skuStartsWith) params.append("sku_starts_with", filter.skuStartsWith);
   if (filter.skuContains) params.append("sku_contains", filter.skuContains);
   if (filter.skuEndsWith) params.append("sku_ends_with", filter.skuEndsWith);
+  if (filter.skuParts) params.append("sku_parts", filter.skuParts);
 
   const response = await fetchJson<PaginatedResponse<any>>(`/api/v1/stock/shortages?${params.toString()}`);
   return {

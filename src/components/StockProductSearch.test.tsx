@@ -74,4 +74,33 @@ describe("StockProductSearch", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onConfirm).toHaveBeenCalledWith("PLAN-");
   });
+
+  it("adds a SKU part field on tab and searches every part", async () => {
+    productsApiMock.getIndex.mockResolvedValue(products);
+    const onConfirmParts = vi.fn();
+    const onLocalQueryChange = vi.fn();
+    const view = render(
+      <ProductIndexProvider>
+        <StockProductSearch
+          onLocalQueryChange={onLocalQueryChange}
+          onConfirm={vi.fn()}
+          onConfirmParts={onConfirmParts}
+          onClear={vi.fn()}
+        />
+      </ProductIndexProvider>,
+    );
+
+    const firstPart = await view.findByLabelText("SKU part 1");
+    fireEvent.change(firstPart, { target: { value: "BSF" } });
+    fireEvent.keyDown(firstPart, { key: "Tab" });
+    const secondPart = await view.findByLabelText("SKU part 2");
+    fireEvent.change(secondPart, { target: { value: "1020" } });
+    fireEvent.keyDown(secondPart, { key: "Tab" });
+    const thirdPart = await view.findByLabelText("SKU part 3");
+    fireEvent.change(thirdPart, { target: { value: "01" } });
+    fireEvent.click(view.getByRole("button", { name: "Search parts" }));
+
+    expect(onConfirmParts).toHaveBeenCalledWith(["bsf", "1020", "01"]);
+    expect(onLocalQueryChange).toHaveBeenCalledWith("");
+  });
 });

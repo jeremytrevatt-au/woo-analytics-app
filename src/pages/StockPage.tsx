@@ -319,6 +319,9 @@ function StockPage() {
   const [stockCellMessages, setStockCellMessages] = useState<Record<string, string>>({});
   const [stockProductQuery, setStockProductQuery] = useState(filters.searchText);
   const [confirmedStockProductQuery, setConfirmedStockProductQuery] = useState(filters.searchText);
+  const [confirmedSkuParts, setConfirmedSkuParts] = useState<string[]>(() => (
+    filters.skuParts.split(",").map((part) => part.trim()).filter(Boolean)
+  ));
 
   useEffect(() => {
     if (filters.skuStartsWith || filters.skuContains || filters.skuEndsWith) {
@@ -342,20 +345,43 @@ function StockPage() {
   const handleConfirmStockProduct = (query: string) => {
     setStockProductQuery(query);
     setConfirmedStockProductQuery(query);
+    setConfirmedSkuParts([]);
     updateFilters({
       searchText: query,
+      skuParts: "",
       skuStartsWith: "",
       skuContains: "",
       skuEndsWith: "",
     });
   };
 
-  const handleClearStockProduct = () => {
+  const handleConfirmSkuParts = (parts: string[]) => {
     setStockProductQuery("");
     setConfirmedStockProductQuery("");
+    setConfirmedSkuParts(parts);
     setSelectedStockRecords([]);
     updateFilters({
       searchText: "",
+      skuParts: parts.join(","),
+      skuStartsWith: "",
+      skuContains: "",
+      skuEndsWith: "",
+    });
+  };
+
+  const handleClearSkuParts = () => {
+    setConfirmedSkuParts([]);
+    updateFilter("skuParts", "");
+  };
+
+  const handleClearStockProduct = () => {
+    setStockProductQuery("");
+    setConfirmedStockProductQuery("");
+    setConfirmedSkuParts([]);
+    setSelectedStockRecords([]);
+    updateFilters({
+      searchText: "",
+      skuParts: "",
       skuStartsWith: "",
       skuContains: "",
       skuEndsWith: "",
@@ -699,9 +725,9 @@ function StockPage() {
     ...row,
     ...(stockProductOverrides[String(row.product_id)] ?? {}),
   }));
-  const filteredStockRows = filterCurrentStockRows(stockRows, stockProductQuery);
-  const filteredShortageRows = filterCurrentStockRows(stockShortages.records, stockProductQuery);
-  const filteredStocktakeRows = filterCurrentStockRows(stocktakeRows, stockProductQuery);
+  const filteredStockRows = filterCurrentStockRows(stockRows, stockProductQuery, confirmedSkuParts);
+  const filteredShortageRows = filterCurrentStockRows(stockShortages.records, stockProductQuery, confirmedSkuParts);
+  const filteredStocktakeRows = filterCurrentStockRows(stocktakeRows, stockProductQuery, confirmedSkuParts);
   const activeLoadedRowCount = activeTab === 0 ? stockRows.length : activeTab === 1 ? stockShortages.records.length : stocktakeRows.length;
   const activeFilteredRowCount = activeTab === 0 ? filteredStockRows.length : activeTab === 1 ? filteredShortageRows.length : filteredStocktakeRows.length;
 
@@ -782,14 +808,18 @@ function StockPage() {
       <Box sx={{ mb: 2 }}>
         <StockProductSearch
           initialQuery={filters.searchText}
+          initialSkuParts={filters.skuParts}
           onLocalQueryChange={handleLocalStockProductQuery}
           onConfirm={handleConfirmStockProduct}
+          onConfirmParts={handleConfirmSkuParts}
           onClear={handleClearStockProduct}
+          onClearParts={handleClearSkuParts}
         />
-        {stockProductQuery && (
+        {(stockProductQuery || confirmedSkuParts.length > 0) && (
           <Typography variant="caption" color="text.secondary">
             Showing {activeFilteredRowCount} of {activeLoadedRowCount} rows loaded in this tab.
             {confirmedStockProductQuery ? " The confirmed product search is also applied to the complete result set." : ""}
+            {confirmedSkuParts.length > 0 ? ` SKU parts ${confirmedSkuParts.join(", ")} are applied to the complete result set.` : ""}
           </Typography>
         )}
       </Box>

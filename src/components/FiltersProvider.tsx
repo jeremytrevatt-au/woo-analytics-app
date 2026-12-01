@@ -28,6 +28,7 @@ const defaultFilters: AppFilterState = {
   orderStatus: [],
   stockStatus: [],
   searchText: "",
+  skuParts: "",
   category: "",
   skuStartsWith: "",
   skuContains: "",

@@ -61,6 +61,7 @@ export type AppFilterState = {
   orderStatus: string[];
   stockStatus: string[];
   searchText: string;
+  skuParts: string;
   category: string;
   skuStartsWith: string;
   skuContains: string;
