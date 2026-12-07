@@ -24,6 +24,7 @@ import {
   updateStationPrinters,
 } from "../api/printJobsApi";
 import type { PrintJob, PrintPrinterOption, PrintPrintersResponse } from "../api/printJobsApi";
+import PrintJobRowActions from "../components/PrintJobRowActions";
 
 const SOURCE_OPTIONS = [
   { value: "pdf_url", label: "PDF or Shippit Label URL" },
@@ -386,6 +387,7 @@ function PrintJobsPage() {
               <TableCell>Attempts</TableCell>
               <TableCell>Message</TableCell>
               <TableCell>Updated</TableCell>
+              <TableCell>Actions</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -399,11 +401,18 @@ function PrintJobsPage() {
                 <TableCell>{job.attempts}</TableCell>
                 <TableCell>{job.last_message || ""}</TableCell>
                 <TableCell>{job.updated_at}</TableCell>
+                <TableCell>
+                  <PrintJobRowActions
+                    job={job}
+                    onMessage={setMessage}
+                    onJobsChanged={loadJobs}
+                  />
+                </TableCell>
               </TableRow>
             ))}
             {!loading && jobs.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={8}>
+                <TableCell colSpan={9}>
                   <Typography variant="body2" color="text.secondary">
                     No print jobs found.
                   </Typography>
@@ -412,7 +421,7 @@ function PrintJobsPage() {
             ) : null}
             {loading ? (
               <TableRow>
-                <TableCell colSpan={8}>
+                <TableCell colSpan={9}>
                   <Typography variant="body2" color="text.secondary">
                     Loading print jobs...
                   </Typography>

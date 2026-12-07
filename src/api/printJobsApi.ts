@@ -1,4 +1,4 @@
-import { fetchJson } from "./httpClient";
+import { fetchBinary, fetchJson } from "./httpClient";
 
 export type PrintJob = {
   id: number;
@@ -77,4 +77,14 @@ export async function updateStationPrinters(
     method: "POST",
     body: JSON.stringify(payload),
   });
+}
+
+export async function requeuePrintJob(jobId: number): Promise<PrintJob> {
+  return fetchJson<PrintJob>(`/api/v1/print-jobs/${jobId}/requeue`, {
+    method: "POST",
+  });
+}
+
+export async function fetchPrintJobPdf(jobId: number): Promise<Blob> {
+  return fetchBinary(`/api/v1/print-jobs/${jobId}/operator-document`);
 }
