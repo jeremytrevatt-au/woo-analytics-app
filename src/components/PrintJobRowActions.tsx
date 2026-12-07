@@ -9,10 +9,6 @@ type PrintJobRowActionsProps = {
   onJobsChanged: () => Promise<void> | void;
 };
 
-function canRequeue(status: string): boolean {
-  return ["failed", "leased", "cancelled", "queued"].includes(status);
-}
-
 function PrintJobRowActions({ job, onMessage, onJobsChanged }: PrintJobRowActionsProps) {
   const [printing, setPrinting] = useState(false);
   const [openingPdf, setOpeningPdf] = useState(false);
@@ -23,7 +19,7 @@ function PrintJobRowActions({ job, onMessage, onJobsChanged }: PrintJobRowAction
       const requeued = await requeuePrintJob(job.id);
       onMessage({
         type: "success",
-        text: `Print job #${requeued.id} requeued for ${requeued.printer_name || "station printer"}.`,
+        text: `Print job #${requeued.id} requeued for ${requeued.printer_name || "station printer"} (status ${requeued.status}).`,
       });
       await onJobsChanged();
     } catch (error: unknown) {
@@ -64,7 +60,7 @@ function PrintJobRowActions({ job, onMessage, onJobsChanged }: PrintJobRowAction
         size="small"
         variant="contained"
         onClick={() => void handlePrint()}
-        disabled={printing || !canRequeue(job.status)}
+        disabled={printing}
       >
         {printing ? "..." : "PRINT"}
       </Button>
