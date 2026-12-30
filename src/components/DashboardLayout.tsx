@@ -33,6 +33,7 @@ const navItems = [
   { label: "Suppliers", to: "/suppliers" },
   { label: "Supplier SKU Mapping", to: "/supplier-sku-mapping" },
   { label: "Site Health", to: "/site-health" },
+  { label: "SEO Queue", to: "/seo" },
   { label: "Admin", to: "/admin" }
 ];
 
