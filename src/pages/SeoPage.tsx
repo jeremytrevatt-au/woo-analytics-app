@@ -38,6 +38,7 @@ import {
   SeoBacklogQuery,
   SeoOverview,
   SeoProposal,
+  triggerSeoSync,
   updateSeoProposal,
 } from "../api/seoApi";
 
@@ -249,6 +250,21 @@ export default function SeoPage() {
     }
   };
 
+  const handleSyncSnapshot = async () => {
+    setActionBusy(true);
+    setError(null);
+    setActionMessage(null);
+    try {
+      const res = await triggerSeoSync();
+      setActionMessage(`Snapshot synced (${res.written_rows} entities).`);
+      await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const isAnalysisStale = (() => {
     if (!overview?.analysis_date) return false;
     const ageDays = (Date.now() - Date.parse(overview.analysis_date)) / (1000 * 60 * 60 * 24);
@@ -264,9 +280,14 @@ export default function SeoPage() {
             Rank Math metadata, GSC performance, indexing status, AI drafts, and guarded WordPress updates.
           </Typography>
         </Box>
-        <Button variant="outlined" onClick={() => void loadData()} disabled={loading || actionBusy}>
-          Refresh
-        </Button>
+        <Stack direction="row" spacing={1}>
+          <Button variant="outlined" onClick={() => void handleSyncSnapshot()} disabled={loading || actionBusy}>
+            Sync Snapshot
+          </Button>
+          <Button variant="outlined" onClick={() => void loadData()} disabled={loading || actionBusy}>
+            Refresh
+          </Button>
+        </Stack>
       </Stack>
 
       {error ? (

@@ -95,6 +95,20 @@ export function getSeoOverview(): Promise<SeoOverview> {
   return fetchJson<SeoOverview>("/api/v1/seo/overview");
 }
 
+export interface SeoSyncResult {
+  status: string;
+  snapshot_date: string;
+  synced_at: string;
+  written_rows: number;
+  analysis_date: string | null;
+  tier_1_count: number;
+  tier_2_count: number;
+}
+
+export function triggerSeoSync(): Promise<SeoSyncResult> {
+  return fetchJson<SeoSyncResult>("/api/v1/seo/sync", { method: "POST" });
+}
+
 export function getSeoBacklog(query: SeoBacklogQuery = {}): Promise<SeoBacklogResponse> {
   const params = new URLSearchParams();
   if (query.entity_type) params.set("entity_type", query.entity_type);

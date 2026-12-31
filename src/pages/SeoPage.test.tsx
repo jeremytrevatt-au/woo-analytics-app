@@ -57,6 +57,7 @@ vi.mock("../api/seoApi", () => ({
     ],
   }),
   listSeoProposals: vi.fn().mockResolvedValue({ total: 0, items: [] }),
+  triggerSeoSync: vi.fn(),
   generateSeoProposal: vi.fn(),
   updateSeoProposal: vi.fn(),
   applySeoProposal: vi.fn(),
