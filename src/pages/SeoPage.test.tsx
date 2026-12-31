@@ -13,6 +13,8 @@ vi.mock("../api/seoApi", () => ({
       low_ctr_quick_wins: 14,
       indexing_issues: 22,
       striking_distance: 19,
+      applied_entities: 10,
+      pending_entities: 0,
     },
     by_entity_type: [],
     coverage_breakdown: [],
@@ -53,6 +55,9 @@ vi.mock("../api/seoApi", () => ({
         recommended_tier: "tier_1_ai_draft",
         issue_codes: ["missing_rm_title", "striking_distance"],
         priority_reasons: ["Missing custom Rank Math SEO title"],
+        latest_proposal_id: "prop-1",
+        latest_proposal_status: "applied",
+        latest_applied_at: "2026-12-31T02:19:44Z",
       },
     ],
   }),
@@ -74,6 +79,8 @@ describe("SeoPage", () => {
     expect(screen.getByText("22")).toBeInTheDocument();
     expect(screen.getByText(/Rank Math site-wide SEO Analysis was last run on 2026-06-13/)).toBeInTheDocument();
     expect(screen.getByText("84.5")).toBeInTheDocument();
+    expect(screen.getByText("applied")).toBeInTheDocument();
+    expect(screen.getByText(/10 applied/i)).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Backlog/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Proposals/i })).toBeInTheDocument();
   });

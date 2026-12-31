@@ -33,6 +33,8 @@ export interface SeoOverview {
     low_ctr_quick_wins: number;
     indexing_issues: number;
     striking_distance: number;
+    applied_entities?: number;
+    pending_entities?: number;
   };
   by_entity_type: SeoEntityTypeSummary[];
   coverage_breakdown: SeoCoverageRow[];
@@ -69,6 +71,9 @@ export interface SeoBacklogItem {
   recommended_tier: SeoRecommendedTier;
   issue_codes: string[];
   priority_reasons: string[];
+  latest_proposal_id?: string | null;
+  latest_proposal_status?: SeoProposalStatus | null;
+  latest_applied_at?: string | null;
 }
 
 export interface SeoBacklogResponse {
@@ -83,6 +88,7 @@ export interface SeoBacklogQuery {
   recommended_tier?: string;
   issue_code?: string;
   coverage_state?: string;
+  proposal_status?: string;
   min_impressions?: number;
   search?: string;
   sort_by?: "priority_score" | "revenue_90d" | "gsc_impr_90d" | "gsc_ctr_90d" | "gsc_avg_pos_90d" | "seo_score";
@@ -115,6 +121,7 @@ export function getSeoBacklog(query: SeoBacklogQuery = {}): Promise<SeoBacklogRe
   if (query.recommended_tier) params.set("recommended_tier", query.recommended_tier);
   if (query.issue_code) params.set("issue_code", query.issue_code);
   if (query.coverage_state) params.set("coverage_state", query.coverage_state);
+  if (query.proposal_status) params.set("proposal_status", query.proposal_status);
   if (typeof query.min_impressions === "number" && query.min_impressions > 0) {
     params.set("min_impressions", String(query.min_impressions));
   }

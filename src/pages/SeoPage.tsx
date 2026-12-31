@@ -117,6 +117,7 @@ export default function SeoPage() {
   const [entityType, setEntityType] = useState("");
   const [tier, setTier] = useState("");
   const [issueCode, setIssueCode] = useState("");
+  const [backlogStatusFilter, setBacklogStatusFilter] = useState("");
   const [minImpressions, setMinImpressions] = useState(0);
   const [search, setSearch] = useState("");
   const [sortBy, setSortBy] = useState<NonNullable<SeoBacklogQuery["sort_by"]>>("priority_score");
@@ -140,6 +141,7 @@ export default function SeoPage() {
           entity_type: entityType || undefined,
           recommended_tier: tier || undefined,
           issue_code: issueCode || undefined,
+          proposal_status: backlogStatusFilter || undefined,
           min_impressions: minImpressions || 0,
           search: search || undefined,
           sort_by: sortBy,
@@ -157,7 +159,7 @@ export default function SeoPage() {
     } finally {
       setLoading(false);
     }
-  }, [entityType, tier, issueCode, minImpressions, search, sortBy, proposalFilter]);
+  }, [entityType, tier, issueCode, backlogStatusFilter, minImpressions, search, sortBy, proposalFilter]);
 
   useEffect(() => {
     void loadData();
@@ -220,11 +222,14 @@ export default function SeoPage() {
     try {
       const result = await applySeoProposal(activeProposal.proposal_id, dryRun);
       openProposal(result.proposal);
-      setActionMessage(
-        dryRun
-          ? "Dry-run check succeeded — no conflicts detected in WordPress."
-          : "Changes applied to WordPress and page cache purged.",
-      );
+      if (dryRun) {
+        setActionMessage("Dry-run check succeeded — no conflicts detected in WordPress.");
+      } else {
+        const extras: string[] = ["page cache purged"];
+        if (result.wp_result?.sitemap_updated) extras.push("XML sitemap <lastmod> updated");
+        if (result.wp_result?.indexnow_submitted) extras.push("IndexNow notified");
+        setActionMessage(`Changes applied to WordPress (${extras.join(", ")}).`);
+      }
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -322,7 +327,7 @@ export default function SeoPage() {
                 <Typography variant="overline" color="text.secondary">Tracked Entities</Typography>
                 <Typography variant="h5">{overview.total_entities.toLocaleString()}</Typography>
                 <Typography variant="caption" color="text.secondary">
-                  Snapshot: {overview.snapshot_date}
+                  {overview.summary.applied_entities ?? 0} applied · {overview.summary.pending_entities ?? 0} pending
                 </Typography>
               </CardContent>
             </Card>
@@ -408,6 +413,24 @@ export default function SeoPage() {
                 </Select>
               </FormControl>
 
+              <FormControl size="small" sx={{ minWidth: 165 }}>
+                <InputLabel id="seo-workflow-label">Workflow</InputLabel>
+                <Select
+                  labelId="seo-workflow-label"
+                  label="Workflow"
+                  value={backlogStatusFilter}
+                  onChange={(e) => setBacklogStatusFilter(e.target.value)}
+                >
+                  <MenuItem value="">All Items</MenuItem>
+                  <MenuItem value="unactioned">Hide Applied</MenuItem>
+                  <MenuItem value="none">No Proposal Yet</MenuItem>
+                  <MenuItem value="draft">Draft</MenuItem>
+                  <MenuItem value="approved">Approved</MenuItem>
+                  <MenuItem value="applied">Applied</MenuItem>
+                  <MenuItem value="rolled_back">Rolled Back</MenuItem>
+                </Select>
+              </FormControl>
+
               <FormControl size="small" sx={{ minWidth: 160 }}>
                 <InputLabel id="seo-sort-label">Sort By</InputLabel>
                 <Select
@@ -453,6 +476,7 @@ export default function SeoPage() {
               <TableHead>
                 <TableRow>
                   <TableCell>Score</TableCell>
+                  <TableCell>Status</TableCell>
                   <TableCell>Tier</TableCell>
                   <TableCell>Entity</TableCell>
                   <TableCell align="right">RM Score</TableCell>
@@ -466,14 +490,26 @@ export default function SeoPage() {
               <TableBody>
                 {items.map((item) => {
                   const tierInfo = TIER_LABELS[item.recommended_tier] ?? { label: item.recommended_tier, color: "default" as const };
+                  const pStatus = item.latest_proposal_status ?? null;
                   return (
                     <TableRow
                       key={`${item.entity_type}-${item.entity_id}`}
                       hover
-                      sx={{ cursor: "pointer" }}
+                      sx={{ cursor: "pointer", opacity: pStatus === "applied" ? 0.85 : 1 }}
                       onClick={() => setSelected(item)}
                     >
                       <TableCell><strong>{item.priority_score.toFixed(1)}</strong></TableCell>
+                      <TableCell>
+                        {pStatus ? (
+                          <Chip
+                            size="small"
+                            label={pStatus}
+                            color={PROPOSAL_STATUS_COLORS[pStatus] ?? "default"}
+                          />
+                        ) : (
+                          <Typography variant="caption" color="text.secondary">—</Typography>
+                        )}
+                      </TableCell>
                       <TableCell>
                         <Chip size="small" label={tierInfo.label} color={tierInfo.color} variant="outlined" />
                       </TableCell>
@@ -502,7 +538,7 @@ export default function SeoPage() {
                 })}
                 {!loading && items.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={9} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={10} align="center" sx={{ py: 4 }}>
                       <Typography color="text.secondary">No matching SEO entities.</Typography>
                     </TableCell>
                   </TableRow>
@@ -602,6 +638,23 @@ export default function SeoPage() {
             </Link>
 
             <Stack spacing={2} sx={{ mt: 2 }}>
+              {selected.latest_proposal_id ? (
+                <Button
+                  variant="outlined"
+                  onClick={() => {
+                    const match = proposals.find((p) => p.proposal_id === selected.latest_proposal_id);
+                    if (match) {
+                      setSelected(null);
+                      openProposal(match);
+                    } else {
+                      setSelected(null);
+                      setTab("proposals");
+                    }
+                  }}
+                >
+                  Open Latest Proposal ({selected.latest_proposal_status})
+                </Button>
+              ) : null}
               <Button
                 variant="contained"
                 onClick={() => void handleGenerateDraft(selected)}
