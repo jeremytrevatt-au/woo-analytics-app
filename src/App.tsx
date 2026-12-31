@@ -23,6 +23,7 @@ import ReshipmentsPage from "./pages/ReshipmentsPage";
 import ChatInboxPage from "./pages/ChatInboxPage";
 import SiteHealthPage from "./pages/SiteHealthPage";
 import SeoPage from "./pages/SeoPage";
+import ProductHarvesterPage from "./pages/ProductHarvesterPage";
 import CartsPage from "./pages/CartsPage";
 import VisitorJourneysPage from "./pages/VisitorJourneysPage";
 import AppUpdateBanner from "./components/AppUpdateBanner";
@@ -62,6 +63,7 @@ function App() {
                 <Route path="/print-jobs" element={<PrintJobsPage />} />
                 <Route path="/suppliers" element={<SuppliersPage />} />
                 <Route path="/supplier-sku-mapping" element={<SupplierSkuMappingPage />} />
+                <Route path="/product-harvester" element={<ProductHarvesterPage />} />
                 <Route path="/site-health" element={<SiteHealthPage />} />
                 <Route path="/seo" element={<SeoPage />} />
                 <Route path="/admin" element={<AdminPage />} />

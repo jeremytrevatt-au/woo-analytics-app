@@ -32,6 +32,7 @@ const navItems = [
   { label: "Print Jobs", to: "/print-jobs" },
   { label: "Suppliers", to: "/suppliers" },
   { label: "Supplier SKU Mapping", to: "/supplier-sku-mapping" },
+  { label: "Product Harvester", to: "/product-harvester" },
   { label: "Site Health", to: "/site-health" },
   { label: "SEO Queue", to: "/seo" },
   { label: "Admin", to: "/admin" }
