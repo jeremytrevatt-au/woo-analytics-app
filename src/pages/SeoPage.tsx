@@ -98,12 +98,27 @@ function displayFieldValue(value: string | string[] | undefined): string {
   return value ?? "";
 }
 
+function rmScoreColor(score: number | null | undefined): "success" | "warning" | "error" | "default" {
+  if (score == null) return "default";
+  if (score >= 81) return "success";
+  if (score >= 51) return "warning";
+  return "error";
+}
+
+function formatScoreDelta(before?: number | null, after?: number | null): string | null {
+  if (before == null || after == null) return null;
+  const diff = after - before;
+  const sign = diff > 0 ? `+${diff}` : `${diff}`;
+  return `${before} → ${after} (${sign})`;
+}
+
 export default function SeoPage() {
   const [tab, setTab] = useState<"backlog" | "proposals">("backlog");
   const [overview, setOverview] = useState<SeoOverview | null>(null);
   const [items, setItems] = useState<SeoBacklogItem[]>([]);
   const [total, setTotal] = useState(0);
   const [proposals, setProposals] = useState<SeoProposal[]>([]);
+  const [proposalsTotal, setProposalsTotal] = useState(0);
   const [proposalFilter, setProposalFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -154,6 +169,7 @@ export default function SeoPage() {
       setItems(bl.items);
       setTotal(bl.total);
       setProposals(propResp.items);
+      setProposalsTotal(propResp.total);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -222,10 +238,18 @@ export default function SeoPage() {
     try {
       const result = await applySeoProposal(activeProposal.proposal_id, dryRun);
       openProposal(result.proposal);
+      const bScore = result.wp_result?.before_seo_score as number | undefined;
+      const aScore = result.wp_result?.after_seo_score as number | undefined;
+      const scoreInfo =
+        bScore != null && aScore != null
+          ? ` (RM Score: ${bScore} → ${aScore}${aScore - bScore >= 0 ? `, +${aScore - bScore}` : `, ${aScore - bScore}`})`
+          : "";
       if (dryRun) {
-        setActionMessage("Dry-run check succeeded — no conflicts detected in WordPress.");
+        setActionMessage(`Dry-run check succeeded — no conflicts detected in WordPress${scoreInfo}.`);
       } else {
-        const extras: string[] = ["page cache purged"];
+        const extras: string[] = [];
+        if (scoreInfo) extras.push(`RM Score ${bScore} → ${aScore}`);
+        extras.push("page cache purged");
         if (result.wp_result?.sitemap_updated) extras.push("XML sitemap <lastmod> updated");
         if (result.wp_result?.indexnow_submitted) extras.push("IndexNow notified");
         setActionMessage(`Changes applied to WordPress (${extras.join(", ")}).`);
@@ -261,7 +285,11 @@ export default function SeoPage() {
     setActionMessage(null);
     try {
       const res = await triggerSeoSync();
-      setActionMessage(`Snapshot synced (${res.written_rows} entities).`);
+      const recalcNote =
+        typeof res.recalculated_scores === "number"
+          ? `, ${res.recalculated_scores} RM scores refreshed`
+          : "";
+      setActionMessage(`Snapshot synced (${res.written_rows} entities${recalcNote}).`);
       await loadData();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -326,9 +354,17 @@ export default function SeoPage() {
               <CardContent>
                 <Typography variant="overline" color="text.secondary">Tracked Entities</Typography>
                 <Typography variant="h5">{overview.total_entities.toLocaleString()}</Typography>
-                <Typography variant="caption" color="text.secondary">
+                <Typography variant="caption" color="text.secondary" display="block">
                   {overview.summary.applied_entities ?? 0} applied · {overview.summary.pending_entities ?? 0} pending
                 </Typography>
+                {overview.summary.avg_seo_score != null ? (
+                  <Typography variant="caption" color="success.main" fontWeight={600}>
+                    Avg RM Score: {overview.summary.avg_seo_score}
+                    {overview.summary.avg_score_gain != null
+                      ? ` (${overview.summary.avg_score_gain >= 0 ? "+" : ""}${overview.summary.avg_score_gain} avg gain)`
+                      : ""}
+                  </Typography>
+                ) : null}
               </CardContent>
             </Card>
           </Grid>
@@ -374,7 +410,7 @@ export default function SeoPage() {
 
       <Tabs value={tab} onChange={(_, v) => setTab(v)} sx={{ mb: 2 }}>
         <Tab value="backlog" label={`Backlog (${total})`} />
-        <Tab value="proposals" label={`Proposals (${proposals.length})`} />
+        <Tab value="proposals" label={`Proposals (${proposalsTotal || proposals.length})`} />
       </Tabs>
 
       {tab === "backlog" ? (
@@ -521,7 +557,25 @@ export default function SeoPage() {
                           {item.entity_type} · {item.url}
                         </Typography>
                       </TableCell>
-                      <TableCell align="right">{item.seo_score ?? "—"}</TableCell>
+                      <TableCell align="right">
+                        {item.seo_score != null ? (
+                          <Stack alignItems="flex-end" spacing={0.25}>
+                            <Chip
+                              size="small"
+                              label={item.seo_score}
+                              color={rmScoreColor(item.seo_score)}
+                            />
+                            {pStatus === "applied" &&
+                            formatScoreDelta(item.latest_before_seo_score, item.latest_after_seo_score) ? (
+                              <Typography variant="caption" color="success.main" sx={{ whiteSpace: "nowrap" }}>
+                                {formatScoreDelta(item.latest_before_seo_score, item.latest_after_seo_score)}
+                              </Typography>
+                            ) : null}
+                          </Stack>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
                       <TableCell align="right">{item.revenue_90d > 0 ? formatAud(item.revenue_90d) : "—"}</TableCell>
                       <TableCell align="right">{item.gsc_impr_90d.toLocaleString()}</TableCell>
                       <TableCell align="right">{item.gsc_impr_90d > 0 ? `${(item.gsc_ctr_90d * 100).toFixed(2)}%` : "—"}</TableCell>
@@ -574,6 +628,7 @@ export default function SeoPage() {
                 <TableRow>
                   <TableCell>Status</TableCell>
                   <TableCell>Entity</TableCell>
+                  <TableCell>RM Score</TableCell>
                   <TableCell>Fields</TableCell>
                   <TableCell>Model</TableCell>
                   <TableCell>Updated</TableCell>
@@ -602,6 +657,10 @@ export default function SeoPage() {
                         {prop.entity_type} #{prop.entity_id}
                       </Typography>
                     </TableCell>
+                    <TableCell sx={{ whiteSpace: "nowrap" }}>
+                      {formatScoreDelta(prop.before_seo_score, prop.after_seo_score) ??
+                        (prop.before_seo_score != null ? `${prop.before_seo_score} (before)` : "—")}
+                    </TableCell>
                     <TableCell>{Object.keys(prop.proposed_changes || {}).join(", ")}</TableCell>
                     <TableCell>{prop.model_name || "—"}</TableCell>
                     <TableCell>{formatDate(prop.updated_at)}</TableCell>
@@ -609,7 +668,7 @@ export default function SeoPage() {
                 ))}
                 {!loading && proposals.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={5} align="center" sx={{ py: 4 }}>
+                    <TableCell colSpan={6} align="center" sx={{ py: 4 }}>
                       <Typography color="text.secondary">
                         No SEO proposals yet. Select an item in the Backlog tab and click "Draft AI Improvements".
                       </Typography>
@@ -699,9 +758,24 @@ export default function SeoPage() {
                 color={PROPOSAL_STATUS_COLORS[activeProposal.status] ?? "default"}
               />
             </Stack>
-            <Typography variant="caption" color="text.secondary">
+            <Typography variant="caption" color="text.secondary" display="block">
               {activeProposal.entity_type} #{activeProposal.entity_id} · {activeProposal.model_name}
             </Typography>
+            {formatScoreDelta(activeProposal.before_seo_score, activeProposal.after_seo_score) ? (
+              <Chip
+                size="small"
+                color={rmScoreColor(activeProposal.after_seo_score)}
+                label={`RM Score: ${formatScoreDelta(activeProposal.before_seo_score, activeProposal.after_seo_score)}`}
+                sx={{ mt: 1 }}
+              />
+            ) : activeProposal.before_seo_score != null ? (
+              <Chip
+                size="small"
+                variant="outlined"
+                label={`Current RM Score: ${activeProposal.before_seo_score}`}
+                sx={{ mt: 1 }}
+              />
+            ) : null}
 
             {activeProposal.rationale ? (
               <Alert severity="info" sx={{ my: 2 }}>

@@ -35,6 +35,9 @@ export interface SeoOverview {
     striking_distance: number;
     applied_entities?: number;
     pending_entities?: number;
+    avg_seo_score?: number | null;
+    score_lt_70_total?: number;
+    avg_score_gain?: number | null;
   };
   by_entity_type: SeoEntityTypeSummary[];
   coverage_breakdown: SeoCoverageRow[];
@@ -74,6 +77,8 @@ export interface SeoBacklogItem {
   latest_proposal_id?: string | null;
   latest_proposal_status?: SeoProposalStatus | null;
   latest_applied_at?: string | null;
+  latest_before_seo_score?: number | null;
+  latest_after_seo_score?: number | null;
 }
 
 export interface SeoBacklogResponse {
@@ -109,6 +114,7 @@ export interface SeoSyncResult {
   analysis_date: string | null;
   tier_1_count: number;
   tier_2_count: number;
+  recalculated_scores?: number;
 }
 
 export function triggerSeoSync(): Promise<SeoSyncResult> {
@@ -157,6 +163,8 @@ export interface SeoProposal {
   applied_at: string | null;
   rolled_back_at: string | null;
   purged_cache: boolean | null;
+  before_seo_score?: number | null;
+  after_seo_score?: number | null;
 }
 
 export interface SeoProposalsResponse {
@@ -164,9 +172,11 @@ export interface SeoProposalsResponse {
   items: SeoProposal[];
 }
 
-export function listSeoProposals(status?: string): Promise<SeoProposalsResponse> {
-  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
-  return fetchJson<SeoProposalsResponse>(`/api/v1/seo/proposals${qs}`);
+export function listSeoProposals(status?: string, limit = 500): Promise<SeoProposalsResponse> {
+  const params = new URLSearchParams();
+  if (status) params.set("status", status);
+  params.set("limit", String(limit));
+  return fetchJson<SeoProposalsResponse>(`/api/v1/seo/proposals?${params.toString()}`);
 }
 
 export function generateSeoProposal(payload: {

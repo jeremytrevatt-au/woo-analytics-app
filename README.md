@@ -1113,3 +1113,11 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
    5. Gmail history-cursor recovery was blocked and is not finished.
    6. The chat "don't show this again" prompt remains plan only.
    7. Confirm the Additional Shipping Email Google Doc placeholders match the seven mapped tokens before the first real send.
+
+## 2027-01-01 07:00 UTC — Rank Math score progress badges & full Proposals list on /seo
+
+1. TODOs completed since the previous main push:
+   1. Updated `/seo` (`SeoPage.tsx` & `seoApi.ts`) to display color-coded Rank Math score chips (`>=81` green, `51–80` amber, `<=50` red), `before → after (+gain)` progress badges on applied backlog rows, proposals table rows, and the proposal review drawer (including Dry Run score previews).
+   2. Surfaced site-wide `Avg RM Score` and `avg gain` on the top KPI summary card and increased the Proposals tab fetch limit to 500 with authoritative total count.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.

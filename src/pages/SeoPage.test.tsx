@@ -15,6 +15,8 @@ vi.mock("../api/seoApi", () => ({
       striking_distance: 19,
       applied_entities: 10,
       pending_entities: 0,
+      avg_seo_score: 82.4,
+      avg_score_gain: 21.5,
     },
     by_entity_type: [],
     coverage_breakdown: [],
@@ -29,7 +31,7 @@ vi.mock("../api/seoApi", () => ({
         entity_id: 123,
         url: "/shop/greenstalk-vertical-planter/",
         post_title: "GreenStalk Vertical Planter",
-        seo_score: 65,
+        seo_score: 86,
         focus_keyword: "greenstalk vertical planter",
         rm_title: "",
         rm_description: "",
@@ -58,6 +60,8 @@ vi.mock("../api/seoApi", () => ({
         latest_proposal_id: "prop-1",
         latest_proposal_status: "applied",
         latest_applied_at: "2026-12-31T02:19:44Z",
+        latest_before_seo_score: 65,
+        latest_after_seo_score: 86,
       },
     ],
   }),
@@ -81,6 +85,8 @@ describe("SeoPage", () => {
     expect(screen.getByText("84.5")).toBeInTheDocument();
     expect(screen.getByText("applied")).toBeInTheDocument();
     expect(screen.getByText(/10 applied/i)).toBeInTheDocument();
+    expect(screen.getByText(/Avg RM Score: 82.4 \(\+21.5 avg gain\)/i)).toBeInTheDocument();
+    expect(screen.getByText("65 → 86 (+21)")).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Backlog/i })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: /Proposals/i })).toBeInTheDocument();
   });
