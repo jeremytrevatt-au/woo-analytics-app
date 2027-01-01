@@ -1086,3 +1086,30 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
    4. Gmail history-cursor recovery was blocked and is not finished.
    5. The chat "don't show this again" prompt remains plan only.
    6. Confirm the Additional Shipping Email Google Doc placeholders match the seven mapped tokens before the first real send.
+
+## 2027-01-01 01:35 UTC — SEO Queue, Product Harvester UI, and non-blocking background image sync
+
+1. TODOs completed since the previous main push:
+   1. Print Jobs requeue & PDF actions: added `PRINT` requeue and `PDF` buttons on print job rows and enabled `PRINT` across all rows, surfacing backend refusal errors cleanly. Commits `bc14e0e`, `a9ad1ab`.
+   2. SEO Queue (`/seo`): added Rank Math + Google Search Console prioritised opportunity backlog, AI proposal generator/review drawer, `Sync Snapshot` button, proposal status badges, and workflow status filtering. Commits `001765b`, `5aff942`, `eaa2f1c`.
+   3. Product Harvester (`/product-harvester`): added supplier catalogue sync controls (`Bootstrap Farmer`, `GreenStalk`, `Ladbrooke`), GMC `<500×500px` backlog table with scope/source/status filters, side-by-side current vs candidate (`>=500×500px`) comparison, alternate variant thumbnail picker, supplier search & custom URL extraction drawer, one-click `Open iStock #ID` links, bulk iStock drag-and-drop dropzone, `Approve & Apply`, `Rollback`, and `Refresh GMC Feeds`. Commit `3f5d888` (revision `woo-analytics-app-00269-db7`).
+   4. Product Harvester non-blocking background sync: replaced full-table `loadAll()` refreshes on row upload/apply/reject/rollback/drawer selection with a bounded background sync queue (`MAX_CONCURRENT_BACKGROUND_SYNCS = 2`), instant per-row local previews, client-side `<canvas>` downscaling (`<=1800px`, `>=500×500px`, 90% quality) for large studio/iStock originals, in-place row state updates, silent KPI card refreshes, and non-layout-shifting toast notifications. Deployed via guarded `deploy/production-cloudbuild.yaml` to Cloud Run revision `woo-analytics-app-00270-wds` and invalidated CDN cache. Commit `922544c`.
+2. Git build reference:
+   1. Print jobs requeue & PDF actions: `bc14e0e`, `a9ad1ab`.
+   2. SEO Queue UI: `001765b`, `5aff942`, `eaa2f1c`.
+   3. Product Harvester UI: `3f5d888`.
+   4. Product Harvester background sync & client-side upload resize: `922544c`.
+   5. Deployed production frontend revision: `woo-analytics-app-00270-wds`.
+   6. This section commit is the push that records them.
+3. New understandings/learnings:
+   1. Frontend production deployments must always build through `deploy/production-cloudbuild.yaml` rather than `gcloud run deploy --source .` because the `Dockerfile` requires explicit `VITE_ANALYTICS_API_BASE_URL` and `BUILD_GIT_REF` build arguments.
+   2. Calling `setLoading(true)` after per-row uploads unmounts `<TableBody>` and resets scroll position; updating row `proposal` state in place from the mutation response while silently refreshing overview KPIs preserves scroll position and keeps sibling rows interactive.
+   3. Scaling `>1800px` iStock downloads client-side on an offscreen `<canvas>` reduces upload payloads from ~15–20 MB to ~200–350 KB while guaranteeing Google Merchant Centre `>=500×500px` compliance.
+4. Understood next steps (remaining TODOs):
+   1. Review and apply remaining supplier proposals and licensed iStock uploads on `/product-harvester`, then trigger `Refresh GMC Feeds`.
+   2. Decide how PO-20260516-2 should show a folder once its PDF can be placed there.
+   3. WPRuby site-count and Labels Pro entitlement for staging is with WPRuby support.
+   4. The print-agent signed release is still open.
+   5. Gmail history-cursor recovery was blocked and is not finished.
+   6. The chat "don't show this again" prompt remains plan only.
+   7. Confirm the Additional Shipping Email Google Doc placeholders match the seven mapped tokens before the first real send.
