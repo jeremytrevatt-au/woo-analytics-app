@@ -1,4 +1,4 @@
-import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { ChangeEvent, DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -13,10 +13,12 @@ import {
   FormControl,
   Grid,
   InputLabel,
+  LinearProgress,
   Link,
   MenuItem,
   Paper,
   Select,
+  Snackbar,
   Stack,
   Table,
   TableBody,
@@ -39,6 +41,7 @@ import {
   HarvesterBacklogItem,
   HarvesterCandidateImage,
   HarvesterOverview,
+  HarvesterProposal,
   HarvesterScope,
   HarvesterSourceSearchItem,
   refreshHarvesterFeeds,
@@ -68,32 +71,112 @@ const STATUS_COLORS: Record<string, "default" | "primary" | "success" | "warning
   rolled_back: "warning",
 };
 
-function readFileAsDataUrlAndDimensions(
-  file: File
-): Promise<{ dataUrl: string; width: number; height: number }> {
-  return new Promise((resolve, reject) => {
+const MIN_REQUIRED_DIMENSION = 500;
+const MAX_UPLOAD_DIMENSION = 1800;
+const MAX_CONCURRENT_BACKGROUND_SYNCS = 2;
+
+interface PreparedUploadImage {
+  dataUrl: string;
+  width: number;
+  height: number;
+  filename: string;
+}
+
+interface RowSyncStatus {
+  syncing: boolean;
+  label: string;
+  previewUrl?: string;
+  dimensionsLabel?: string;
+  error?: string;
+}
+
+interface ToastState {
+  severity: "success" | "info" | "warning" | "error";
+  message: string;
+}
+
+function getRowKey(
+  item: Pick<HarvesterBacklogItem, "entity_type" | "entity_id" | "role" | "current_attachment_id">
+): string {
+  return `${item.entity_type}-${item.entity_id}-${item.role}-${item.current_attachment_id}`;
+}
+
+async function prepareImageForUpload(file: File): Promise<PreparedUploadImage> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
-    reader.onload = () => {
-      const dataUrl = String(reader.result || "");
-      const img = new Image();
-      img.onerror = () => reject(new Error(`${file.name} is not a valid image.`));
-      img.onload = () => {
-        resolve({ dataUrl, width: img.naturalWidth, height: img.naturalHeight });
-      };
-      img.src = dataUrl;
-    };
+    reader.onload = () => resolve(String(reader.result || ""));
     reader.readAsDataURL(file);
   });
+
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onerror = () => reject(new Error(`${file.name} is not a valid image.`));
+    el.onload = () => resolve(el);
+    el.src = rawDataUrl;
+  });
+
+  const origW = img.naturalWidth;
+  const origH = img.naturalHeight;
+  if (origW < MIN_REQUIRED_DIMENSION || origH < MIN_REQUIRED_DIMENSION) {
+    throw new Error(
+      `"${file.name}" is ${origW}×${origH}px — must be at least ${MIN_REQUIRED_DIMENSION}×${MIN_REQUIRED_DIMENSION}px.`
+    );
+  }
+
+  // Downscale large studio / iStock originals client-side (to <=1800px) so background uploads transfer fast (~250KB instead of ~20MB).
+  if (origW > MAX_UPLOAD_DIMENSION || origH > MAX_UPLOAD_DIMENSION) {
+    const scaleForMax = Math.min(MAX_UPLOAD_DIMENSION / origW, MAX_UPLOAD_DIMENSION / origH);
+    const minScaleAllowed = Math.max(MIN_REQUIRED_DIMENSION / origW, MIN_REQUIRED_DIMENSION / origH);
+    const scale = Math.min(1, Math.max(scaleForMax, minScaleAllowed));
+    const targetW = Math.round(origW * scale);
+    const targetH = Math.round(origH * scale);
+
+    if (targetW < origW && targetH < origH && typeof document !== "undefined") {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          const preserveAlpha = file.type === "image/png" || file.type === "image/webp";
+          const outMime = preserveAlpha ? "image/webp" : "image/jpeg";
+          const resizedDataUrl = canvas.toDataURL(outMime, 0.9);
+          if (resizedDataUrl && resizedDataUrl.startsWith("data:image/")) {
+            const ext = outMime === "image/webp" ? ".webp" : ".jpg";
+            const cleanName = file.name.replace(/\.(jpe?g|png|webp)$/i, "") + ext;
+            return {
+              dataUrl: resizedDataUrl,
+              width: targetW,
+              height: targetH,
+              filename: cleanName,
+            };
+          }
+        }
+      } catch {
+        // Fallback to rawDataUrl (e.g. test environments without canvas implementation)
+      }
+    }
+  }
+
+  return {
+    dataUrl: rawDataUrl,
+    width: origW,
+    height: origH,
+    filename: file.name,
+  };
 }
 
 export default function ProductHarvesterPage() {
   const [overview, setOverview] = useState<HarvesterOverview | null>(null);
   const [items, setItems] = useState<HarvesterBacklogItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [tableRefreshing, setTableRefreshing] = useState(false);
   const [busyMessage, setBusyMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [rowSyncMap, setRowSyncMap] = useState<Record<string, RowSyncStatus>>({});
 
   const [scope, setScope] = useState<HarvesterScope>("active_primary");
   const [sourceFilter, setSourceFilter] = useState("");
@@ -111,8 +194,48 @@ export default function ProductHarvesterPage() {
   const [drawerUrl, setDrawerUrl] = useState("");
   const [dragActive, setDragActive] = useState(false);
 
+  const hasLoadedOnceRef = useRef(false);
+  const activeWorkersRef = useRef(0);
+  const taskQueueRef = useRef<Array<() => Promise<void>>>([]);
+
+  const pumpBackgroundQueue = useCallback(() => {
+    while (
+      activeWorkersRef.current < MAX_CONCURRENT_BACKGROUND_SYNCS &&
+      taskQueueRef.current.length > 0
+    ) {
+      const nextTask = taskQueueRef.current.shift();
+      if (!nextTask) break;
+      activeWorkersRef.current += 1;
+      void nextTask().finally(() => {
+        activeWorkersRef.current -= 1;
+        pumpBackgroundQueue();
+      });
+    }
+  }, []);
+
+  const enqueueBackgroundTask = useCallback(
+    (task: () => Promise<void>) => {
+      taskQueueRef.current.push(task);
+      pumpBackgroundQueue();
+    },
+    [pumpBackgroundQueue]
+  );
+
+  const refreshOverviewSilent = useCallback(async () => {
+    try {
+      const ov = await getHarvesterOverview();
+      setOverview(ov);
+    } catch {
+      // Non-critical silent KPI refresh; leave existing overview intact
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
-    setLoading(true);
+    if (!hasLoadedOnceRef.current) {
+      setInitialLoading(true);
+    } else {
+      setTableRefreshing(true);
+    }
     setError(null);
     try {
       const [ov, bl] = await Promise.all([
@@ -126,10 +249,12 @@ export default function ProductHarvesterPage() {
       ]);
       setOverview(ov);
       setItems(bl.items);
+      hasLoadedOnceRef.current = true;
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load Product Harvester data.");
     } finally {
-      setLoading(false);
+      setInitialLoading(false);
+      setTableRefreshing(false);
     }
   }, [scope, sourceFilter, statusFilter, search]);
 
@@ -137,12 +262,49 @@ export default function ProductHarvesterPage() {
     void loadAll();
   }, [loadAll]);
 
+  const updateRowProposalInPlace = useCallback(
+    (rowKey: string, updatedProposal: HarvesterProposal) => {
+      setItems((prev) =>
+        prev.map((it) => (getRowKey(it) === rowKey ? { ...it, proposal: updatedProposal } : it))
+      );
+      if (updatedProposal.status !== "draft" && updatedProposal.status !== "approved") {
+        setSelectedProposalIds((prev) => {
+          if (!prev[updatedProposal.proposal_id]) return prev;
+          const next = { ...prev };
+          delete next[updatedProposal.proposal_id];
+          return next;
+        });
+      }
+    },
+    []
+  );
+
+  const setRowStatus = useCallback((rowKey: string, status: RowSyncStatus | null) => {
+    setRowSyncMap((prev) => {
+      const next = { ...prev };
+      if (!status) {
+        delete next[rowKey];
+      } else {
+        next[rowKey] = status;
+      }
+      return next;
+    });
+  }, []);
+
+  const activeBackgroundCount = useMemo(
+    () => Object.values(rowSyncMap).filter((s) => s.syncing).length,
+    [rowSyncMap]
+  );
+
   const actionableProposals = useMemo(
     () =>
       items
+        .filter((it) => !rowSyncMap[getRowKey(it)]?.syncing)
         .map((it) => it.proposal)
-        .filter((p): p is NonNullable<typeof p> => Boolean(p && (p.status === "draft" || p.status === "approved"))),
-    [items]
+        .filter((p): p is NonNullable<typeof p> =>
+          Boolean(p && (p.status === "draft" || p.status === "approved"))
+        ),
+    [items, rowSyncMap]
   );
 
   const checkedIds = useMemo(
@@ -153,13 +315,13 @@ export default function ProductHarvesterPage() {
   const handleSyncSource = async (sourceKey: string, label: string) => {
     setBusyMessage(`Syncing ${label} product catalogue...`);
     setError(null);
-    setSuccessMsg(null);
     try {
       const res = await syncHarvesterSource(sourceKey);
-      setSuccessMsg(
-        `Synced ${label}: ${res.total_products} products (${res.new_products} new, ${res.changed_products} updated).`
-      );
-      await loadAll();
+      setToast({
+        severity: "success",
+        message: `Synced ${label}: ${res.total_products} products (${res.new_products} new, ${res.changed_products} updated).`,
+      });
+      await refreshOverviewSilent();
     } catch (err) {
       setError(err instanceof Error ? err.message : `Failed to sync ${label}`);
     } finally {
@@ -170,18 +332,19 @@ export default function ProductHarvesterPage() {
   const handleAutoMatch = async () => {
     setBusyMessage("Harvesting supplier catalogues & matching high-resolution product images...");
     setError(null);
-    setSuccessMsg(null);
     try {
       const res = await autoMatchHarvesterProposals({
         scope,
         source_key: sourceFilter || undefined,
         sync_missing_sources: true,
       });
-      setSuccessMsg(
-        `Matched ${res.created_proposals} of ${res.evaluated_items} eligible items` +
+      setToast({
+        severity: "success",
+        message:
+          `Matched ${res.created_proposals} of ${res.evaluated_items} eligible items` +
           (res.synced_sources.length ? ` (auto-synced: ${res.synced_sources.join(", ")})` : "") +
-          "."
-      );
+          ".",
+      });
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Auto-match failed.");
@@ -194,7 +357,6 @@ export default function ProductHarvesterPage() {
     proposalId: string,
     cand: HarvesterCandidateImage
   ) => {
-    setError(null);
     try {
       const updated = await updateHarvesterProposal(proposalId, {
         selected_image_url: cand.url,
@@ -205,117 +367,261 @@ export default function ProductHarvesterPage() {
         prev.map((it) => (it.proposal?.proposal_id === proposalId ? { ...it, proposal: updated } : it))
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to switch candidate image.");
+      setToast({
+        severity: "error",
+        message: err instanceof Error ? err.message : "Failed to switch candidate image.",
+      });
     }
   };
 
-  const handleApplySingle = async (proposalId: string, title: string) => {
-    setBusyMessage(`Applying >=500×500px image to "${title}" in WordPress...`);
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      await applyHarvesterProposal(proposalId);
-      setSuccessMsg(`Applied new high-res image to "${title}".`);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to apply image.");
-    } finally {
-      setBusyMessage(null);
-    }
+  const handleApplySingle = (item: HarvesterBacklogItem, proposal: HarvesterProposal) => {
+    const rowKey = getRowKey(item);
+    setRowStatus(rowKey, {
+      syncing: true,
+      label: "Applying in background...",
+      previewUrl: proposal.selected_image_url,
+      dimensionsLabel: `${proposal.selected_width}×${proposal.selected_height}px`,
+    });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        const updated = await applyHarvesterProposal(proposal.proposal_id);
+        updateRowProposalInPlace(rowKey, updated);
+        setRowStatus(rowKey, null);
+        setToast({
+          severity: "success",
+          message: `Synced high-res image to "${item.title}".`,
+        });
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to apply image.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: `${item.title}: ${msg}` });
+      }
+    });
   };
 
-  const handleRejectSingle = async (proposalId: string) => {
-    setError(null);
-    try {
-      await updateHarvesterProposal(proposalId, { status: "rejected" });
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to reject proposal.");
-    }
+  const handleRejectSingle = (item: HarvesterBacklogItem, proposalId: string) => {
+    const rowKey = getRowKey(item);
+    setRowStatus(rowKey, { syncing: true, label: "Rejecting..." });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        const updated = await updateHarvesterProposal(proposalId, { status: "rejected" });
+        updateRowProposalInPlace(rowKey, updated);
+        setRowStatus(rowKey, null);
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to reject proposal.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: msg });
+      }
+    });
   };
 
-  const handleRollbackSingle = async (proposalId: string, title: string) => {
-    setBusyMessage(`Rolling back image on "${title}"...`);
-    setError(null);
-    try {
-      await rollbackHarvesterProposal(proposalId);
-      setSuccessMsg(`Rolled back image on "${title}".`);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to roll back image.");
-    } finally {
-      setBusyMessage(null);
-    }
+  const handleRollbackSingle = (item: HarvesterBacklogItem, proposalId: string) => {
+    const rowKey = getRowKey(item);
+    setRowStatus(rowKey, { syncing: true, label: "Rolling back..." });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        const updated = await rollbackHarvesterProposal(proposalId);
+        updateRowProposalInPlace(rowKey, updated);
+        setRowStatus(rowKey, null);
+        setToast({
+          severity: "info",
+          message: `Rolled back image on "${item.title}".`,
+        });
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to roll back image.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: msg });
+      }
+    });
   };
 
   const handleBulkApply = async () => {
     const ids = checkedIds.length > 0 ? checkedIds : actionableProposals.map((p) => p.proposal_id);
     if (ids.length === 0) return;
-    setBusyMessage(`Applying ${ids.length} proposed image(s) to WordPress...`);
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      const res = await bulkApplyHarvesterProposals(ids);
-      setSelectedProposalIds({});
-      if (res.error_count > 0) {
-        setError(
-          `Applied ${res.applied_count}, failed ${res.error_count}: ${res.errors[0]?.error || "Unknown error"}`
-        );
-      } else {
-        setSuccessMsg(`Applied ${res.applied_count} high-resolution product image(s) to WordPress.`);
+
+    const idSet = new Set(ids);
+    const targetRows = items.filter((it) => it.proposal && idSet.has(it.proposal.proposal_id));
+    setSelectedProposalIds({});
+
+    for (const row of targetRows) {
+      const prop = row.proposal;
+      if (!prop) continue;
+      const rk = getRowKey(row);
+      setRowStatus(rk, {
+        syncing: true,
+        label: "Queued for sync...",
+        previewUrl: prop.selected_image_url,
+        dimensionsLabel: `${prop.selected_width}×${prop.selected_height}px`,
+      });
+    }
+
+    // Stream bulk-apply through the background worker pool so the UI stays completely responsive without reloading the page.
+    let successCount = 0;
+    let failCount = 0;
+    const totalToSync = targetRows.length;
+
+    if (totalToSync > 12) {
+      // Use server batch endpoint in chunks of 10 while keeping rows mounted in place
+      const chunks: HarvesterBacklogItem[][] = [];
+      for (let i = 0; i < targetRows.length; i += 10) {
+        chunks.push(targetRows.slice(i, i + 10));
       }
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Bulk apply failed.");
-    } finally {
-      setBusyMessage(null);
+      for (const chunk of chunks) {
+        enqueueBackgroundTask(async () => {
+          const chunkIds = chunk
+            .map((r) => r.proposal?.proposal_id)
+            .filter((id): id is string => Boolean(id));
+          try {
+            const res = await bulkApplyHarvesterProposals(chunkIds);
+            const appliedById = new Map(res.applied.map((p) => [p.proposal_id, p]));
+            const errById = new Map(res.errors.map((e) => [e.proposal_id, e.error]));
+            for (const r of chunk) {
+              const rk = getRowKey(r);
+              const pid = r.proposal?.proposal_id || "";
+              const updated = appliedById.get(pid);
+              if (updated) {
+                updateRowProposalInPlace(rk, updated);
+                setRowStatus(rk, null);
+                successCount += 1;
+              } else {
+                setRowStatus(rk, {
+                  syncing: false,
+                  label: "",
+                  error: errById.get(pid) || "Failed to apply",
+                });
+                failCount += 1;
+              }
+            }
+            if (successCount + failCount === totalToSync) {
+              setToast({
+                severity: failCount > 0 ? "warning" : "success",
+                message:
+                  failCount > 0
+                    ? `Background sync finished: ${successCount} applied, ${failCount} failed.`
+                    : `Synced all ${successCount} product image(s) to WordPress.`,
+              });
+              void refreshOverviewSilent();
+            }
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Batch apply failed.";
+            for (const r of chunk) {
+              setRowStatus(getRowKey(r), { syncing: false, label: "", error: msg });
+              failCount += 1;
+            }
+          }
+        });
+      }
+    } else {
+      for (const row of targetRows) {
+        const prop = row.proposal;
+        if (!prop) continue;
+        const rk = getRowKey(row);
+        enqueueBackgroundTask(async () => {
+          setRowStatus(rk, {
+            syncing: true,
+            label: "Applying in background...",
+            previewUrl: prop.selected_image_url,
+            dimensionsLabel: `${prop.selected_width}×${prop.selected_height}px`,
+          });
+          try {
+            const updated = await applyHarvesterProposal(prop.proposal_id);
+            updateRowProposalInPlace(rk, updated);
+            setRowStatus(rk, null);
+            successCount += 1;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Failed to apply image.";
+            setRowStatus(rk, { syncing: false, label: "", error: msg });
+            failCount += 1;
+          } finally {
+            if (successCount + failCount === totalToSync) {
+              setToast({
+                severity: failCount > 0 ? "warning" : "success",
+                message:
+                  failCount > 0
+                    ? `Background sync finished: ${successCount} applied, ${failCount} failed.`
+                    : `Synced ${successCount} product image(s) to WordPress.`,
+              });
+              void refreshOverviewSilent();
+            }
+          }
+        });
+      }
     }
   };
 
   const handleRefreshFeeds = async () => {
-    setBusyMessage("Queuing active Google Merchant Centre XML feeds for regeneration...");
-    setError(null);
     try {
       const res = await refreshHarvesterFeeds();
-      setSuccessMsg(res.message);
+      setToast({ severity: "success", message: res.message });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to queue feed refresh.");
-    } finally {
-      setBusyMessage(null);
+      setToast({
+        severity: "error",
+        message: err instanceof Error ? err.message : "Failed to queue feed refresh.",
+      });
     }
   };
 
-  const handleSingleFileUpload = async (item: HarvesterBacklogItem, file: File) => {
-    setBusyMessage(`Validating & uploading "${file.name}" for "${item.title}"...`);
-    setError(null);
-    setSuccessMsg(null);
-    try {
-      const { dataUrl, width, height } = await readFileAsDataUrlAndDimensions(file);
-      if (width < 500 || height < 500) {
-        throw new Error(`"${file.name}" is ${width}×${height}px — must be at least 500×500px.`);
-      }
-      await uploadAndApplyHarvesterImage({
-        entity_type: item.entity_type,
-        entity_id: item.entity_id,
-        parent_id: item.parent_id,
-        role: item.role,
-        sku: item.sku,
-        entity_title: item.title,
-        current_attachment_id: item.current_attachment_id,
-        current_image_url: item.current_image_url,
-        current_width: item.current_width,
-        current_height: item.current_height,
-        source_key: item.istock_asset_id ? "istock" : "manual",
-        filename: file.name,
-        image_base64: dataUrl,
-        alt_text: item.current_alt || item.title,
+  const scheduleUploadForTarget = useCallback(
+    (target: HarvesterBacklogItem, prepared: PreparedUploadImage, sourceKey: "istock" | "manual") => {
+      const rowKey = getRowKey(target);
+      setRowStatus(rowKey, {
+        syncing: true,
+        label: "Syncing to WordPress...",
+        previewUrl: prepared.dataUrl,
+        dimensionsLabel: `${prepared.width}×${prepared.height}px`,
       });
-      setSuccessMsg(`Uploaded & applied "${file.name}" (${width}×${height}px) to "${item.title}".`);
-      await loadAll();
+
+      enqueueBackgroundTask(async () => {
+        try {
+          const updatedProposal = await uploadAndApplyHarvesterImage({
+            entity_type: target.entity_type,
+            entity_id: target.entity_id,
+            parent_id: target.parent_id,
+            role: target.role,
+            sku: target.sku,
+            entity_title: target.title,
+            current_attachment_id: target.current_attachment_id,
+            current_image_url: target.current_image_url,
+            current_width: target.current_width,
+            current_height: target.current_height,
+            source_key: sourceKey,
+            filename: prepared.filename,
+            image_base64: prepared.dataUrl,
+            alt_text: target.current_alt || target.title,
+          });
+          updateRowProposalInPlace(rowKey, updatedProposal);
+          setRowStatus(rowKey, null);
+          setToast({
+            severity: "success",
+            message: `Synced "${prepared.filename}" (${updatedProposal.applied_width || prepared.width}×${updatedProposal.applied_height || prepared.height}px) to "${target.title}".`,
+          });
+          void refreshOverviewSilent();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Upload failed.";
+          setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+          setToast({ severity: "error", message: `${target.title}: ${msg}` });
+        }
+      });
+    },
+    [enqueueBackgroundTask, refreshOverviewSilent, setRowStatus, updateRowProposalInPlace]
+  );
+
+  const handleSingleFileUpload = async (item: HarvesterBacklogItem, file: File) => {
+    const rowKey = getRowKey(item);
+    setRowStatus(rowKey, { syncing: true, label: "Preparing image..." });
+    try {
+      const prepared = await prepareImageForUpload(file);
+      scheduleUploadForTarget(item, prepared, item.istock_asset_id ? "istock" : "manual");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
-    } finally {
-      setBusyMessage(null);
+      const msg = err instanceof Error ? err.message : "Upload validation failed.";
+      setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+      setToast({ severity: "error", message: msg });
     }
   };
 
@@ -323,9 +629,7 @@ export default function ProductHarvesterPage() {
     const files = Array.from(fileList);
     if (files.length === 0) return;
 
-    setError(null);
-    setSuccessMsg(null);
-    let appliedCount = 0;
+    let queuedCount = 0;
     const unmatchedNames: string[] = [];
 
     for (const file of files) {
@@ -341,47 +645,28 @@ export default function ProductHarvesterPage() {
       }
 
       try {
-        const { dataUrl, width, height } = await readFileAsDataUrlAndDimensions(file);
-        if (width < 500 || height < 500) {
-          unmatchedNames.push(`${file.name} (${width}×${height}px < 500×500)`);
-          continue;
-        }
+        const prepared = await prepareImageForUpload(file);
         for (const target of matchingItems) {
-          setBusyMessage(`Uploading & applying iStock #${assetId} (${width}×${height}px) to "${target.title}"...`);
-          await uploadAndApplyHarvesterImage({
-            entity_type: target.entity_type,
-            entity_id: target.entity_id,
-            parent_id: target.parent_id,
-            role: target.role,
-            sku: target.sku,
-            entity_title: target.title,
-            current_attachment_id: target.current_attachment_id,
-            current_image_url: target.current_image_url,
-            current_width: target.current_width,
-            current_height: target.current_height,
-            source_key: "istock",
-            filename: file.name,
-            image_base64: dataUrl,
-            alt_text: target.current_alt || target.title,
-          });
-          appliedCount += 1;
+          scheduleUploadForTarget(target, prepared, "istock");
+          queuedCount += 1;
         }
       } catch (err) {
         unmatchedNames.push(`${file.name} (${err instanceof Error ? err.message : "error"})`);
       }
     }
 
-    setBusyMessage(null);
-    if (appliedCount > 0) {
-      setSuccessMsg(
-        `Applied ${appliedCount} iStock image(s)` +
-          (unmatchedNames.length ? `. Skipped/unmatched: ${unmatchedNames.join(", ")}` : ".")
-      );
-      await loadAll();
+    if (queuedCount > 0) {
+      setToast({
+        severity: unmatchedNames.length > 0 ? "warning" : "info",
+        message:
+          `Syncing ${queuedCount} iStock image(s) in the background` +
+          (unmatchedNames.length ? `. Skipped/unmatched: ${unmatchedNames.join(", ")}` : "..."),
+      });
     } else if (unmatchedNames.length > 0) {
-      setError(
-        `Could not auto-match dropped file(s) by iStock ID in current view: ${unmatchedNames.join(", ")}. Ensure filenames contain the numeric iStock ID (e.g. iStock-836603106.jpg) or use a row's Upload button.`
-      );
+      setToast({
+        severity: "error",
+        message: `Could not match dropped file(s) by iStock ID in current view: ${unmatchedNames.join(", ")}. Ensure filenames contain the numeric iStock ID or use a row's Upload button.`,
+      });
     }
   };
 
@@ -405,88 +690,120 @@ export default function ProductHarvesterPage() {
 
   const runDrawerSearch = async () => {
     setDrawerSearching(true);
-    setError(null);
     try {
       const res = await searchHarvesterSources(drawerSourceKey, drawerQuery);
       setDrawerSearchResults(res.items);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Supplier search failed.");
+      setToast({
+        severity: "error",
+        message: err instanceof Error ? err.message : "Supplier search failed.",
+      });
     } finally {
       setDrawerSearching(false);
     }
   };
 
-  const handlePickSourceProductImage = async (
+  const handlePickSourceProductImage = (
     sp: HarvesterSourceSearchItem,
     chosenImg: { url: string; width: number; height: number; alt?: string }
   ) => {
     if (!drawerItem) return;
-    setBusyMessage(`Creating proposal for "${drawerItem.title}"...`);
-    setError(null);
-    try {
-      await createHarvesterProposalFromSourceProduct({
-        entity_type: drawerItem.entity_type,
-        entity_id: drawerItem.entity_id,
-        parent_id: drawerItem.parent_id,
-        role: drawerItem.role,
-        sku: drawerItem.sku,
-        entity_title: drawerItem.title,
-        current_attachment_id: drawerItem.current_attachment_id,
-        current_image_url: drawerItem.current_image_url,
-        current_width: drawerItem.current_width,
-        current_height: drawerItem.current_height,
-        source_key: sp.source_key,
-        external_product_id: sp.external_product_id,
-        source_product_title: sp.title,
-        source_product_url: sp.source_url,
-        selected_image_url: chosenImg.url,
-        selected_width: chosenImg.width,
-        selected_height: chosenImg.height,
-        selected_alt_text: drawerItem.current_alt || drawerItem.title,
-        candidate_images: sp.images.map((im) => ({
-          url: im.url,
-          width: im.width,
-          height: im.height,
-          alt: im.alt || sp.title,
-          label: `${im.width}×${im.height}`,
-        })),
-      });
-      setDrawerItem(null);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save candidate proposal.");
-    } finally {
-      setBusyMessage(null);
-    }
+    const targetItem = drawerItem;
+    const rowKey = getRowKey(targetItem);
+    setDrawerItem(null);
+
+    setRowStatus(rowKey, {
+      syncing: true,
+      label: "Saving candidate...",
+      previewUrl: chosenImg.url,
+      dimensionsLabel: `${chosenImg.width}×${chosenImg.height}px`,
+    });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        const created = await createHarvesterProposalFromSourceProduct({
+          entity_type: targetItem.entity_type,
+          entity_id: targetItem.entity_id,
+          parent_id: targetItem.parent_id,
+          role: targetItem.role,
+          sku: targetItem.sku,
+          entity_title: targetItem.title,
+          current_attachment_id: targetItem.current_attachment_id,
+          current_image_url: targetItem.current_image_url,
+          current_width: targetItem.current_width,
+          current_height: targetItem.current_height,
+          source_key: sp.source_key,
+          external_product_id: sp.external_product_id,
+          source_product_title: sp.title,
+          source_product_url: sp.source_url,
+          selected_image_url: chosenImg.url,
+          selected_width: chosenImg.width,
+          selected_height: chosenImg.height,
+          selected_alt_text: targetItem.current_alt || targetItem.title,
+          candidate_images: sp.images.map((im) => ({
+            url: im.url,
+            width: im.width,
+            height: im.height,
+            alt: im.alt || sp.title,
+            label: `${im.width}×${im.height}`,
+          })),
+        });
+        updateRowProposalInPlace(rowKey, created);
+        setRowStatus(rowKey, null);
+        setToast({
+          severity: "success",
+          message: `Staged candidate image for "${targetItem.title}".`,
+        });
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to save candidate proposal.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: msg });
+      }
+    });
   };
 
-  const handleExtractFromUrl = async () => {
+  const handleExtractFromUrl = () => {
     if (!drawerItem || !drawerUrl.trim()) return;
-    setBusyMessage(`Extracting >=500×500px images from URL...`);
-    setError(null);
-    try {
-      await createHarvesterProposalFromUrl({
-        entity_type: drawerItem.entity_type,
-        entity_id: drawerItem.entity_id,
-        parent_id: drawerItem.parent_id,
-        role: drawerItem.role,
-        sku: drawerItem.sku,
-        entity_title: drawerItem.title,
-        current_attachment_id: drawerItem.current_attachment_id,
-        current_image_url: drawerItem.current_image_url,
-        current_width: drawerItem.current_width,
-        current_height: drawerItem.current_height,
-        target_url: drawerUrl.trim(),
-        alt_text: drawerItem.current_alt || drawerItem.title,
-      });
-      setDrawerItem(null);
-      setSuccessMsg(`Extracted high-resolution candidate(s) for "${drawerItem.title}".`);
-      await loadAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "URL extraction failed.");
-    } finally {
-      setBusyMessage(null);
-    }
+    const targetItem = drawerItem;
+    const targetUrl = drawerUrl.trim();
+    const rowKey = getRowKey(targetItem);
+    setDrawerItem(null);
+
+    setRowStatus(rowKey, {
+      syncing: true,
+      label: "Extracting URL images...",
+    });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        const created = await createHarvesterProposalFromUrl({
+          entity_type: targetItem.entity_type,
+          entity_id: targetItem.entity_id,
+          parent_id: targetItem.parent_id,
+          role: targetItem.role,
+          sku: targetItem.sku,
+          entity_title: targetItem.title,
+          current_attachment_id: targetItem.current_attachment_id,
+          current_image_url: targetItem.current_image_url,
+          current_width: targetItem.current_width,
+          current_height: targetItem.current_height,
+          target_url: targetUrl,
+          alt_text: targetItem.current_alt || targetItem.title,
+        });
+        updateRowProposalInPlace(rowKey, created);
+        setRowStatus(rowKey, null);
+        setToast({
+          severity: "success",
+          message: `Extracted high-resolution candidate(s) for "${targetItem.title}".`,
+        });
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "URL extraction failed.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: msg });
+      }
+    });
   };
 
   const syncableSources = (overview?.sources || []).filter((s) => s.supports_catalog_sync);
@@ -510,7 +827,15 @@ export default function ProductHarvesterPage() {
             Automated supplier catalogue harvesting &amp; Google Merchant Centre (&ge;500&times;500px) image matching
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1.5} flexWrap="wrap">
+        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          {activeBackgroundCount > 0 && (
+            <Chip
+              color="info"
+              icon={<CircularProgress size={14} color="inherit" />}
+              label={`Syncing ${activeBackgroundCount} in background...`}
+              sx={{ fontWeight: 600 }}
+            />
+          )}
           <Button variant="contained" onClick={() => void handleAutoMatch()} disabled={Boolean(busyMessage)}>
             Auto-Match Visible Queue
           </Button>
@@ -538,11 +863,6 @@ export default function ProductHarvesterPage() {
       {error && (
         <Alert severity="error" onClose={() => setError(null)}>
           {error}
-        </Alert>
-      )}
-      {successMsg && (
-        <Alert severity="success" onClose={() => setSuccessMsg(null)}>
-          {successMsg}
         </Alert>
       )}
 
@@ -690,9 +1010,10 @@ export default function ProductHarvesterPage() {
             </Typography>
             <Typography variant="caption" color="text.secondary" sx={{ mt: 0.5, mb: 1.5 }}>
               Click any row&apos;s <strong>Open iStock #ID</strong> link while signed into iStock to re-download your
-              licensed original, then drop 1 or multiple <code>iStock-*.jpg</code> files here to auto-match &amp; apply!
+              licensed original, then drop 1 or multiple <code>iStock-*.jpg</code> files here to auto-match &amp; sync in
+              the background!
             </Typography>
-            <Button variant="outlined" size="small" component="label" disabled={Boolean(busyMessage)}>
+            <Button variant="outlined" size="small" component="label">
               Select iStock Files...
               <input
                 type="file"
@@ -778,7 +1099,10 @@ export default function ProductHarvesterPage() {
       </Paper>
 
       {/* Side-by-Side Comparison Table */}
-      <TableContainer component={Paper} variant="outlined">
+      <TableContainer component={Paper} variant="outlined" sx={{ position: "relative" }}>
+        {tableRefreshing && (
+          <LinearProgress sx={{ position: "absolute", top: 0, left: 0, right: 0, zIndex: 2 }} />
+        )}
         <Table size="small">
           <TableHead>
             <TableRow>
@@ -808,7 +1132,7 @@ export default function ProductHarvesterPage() {
             </TableRow>
           </TableHead>
           <TableBody>
-            {loading ? (
+            {initialLoading ? (
               <TableRow>
                 <TableCell colSpan={4} align="center" sx={{ py: 5 }}>
                   <CircularProgress size={26} />
@@ -825,11 +1149,24 @@ export default function ProductHarvesterPage() {
             ) : (
               items.map((item) => {
                 const prop = item.proposal;
-                const canCheck = Boolean(prop && (prop.status === "draft" || prop.status === "approved"));
-                const rowKey = `${item.entity_type}-${item.entity_id}-${item.role}-${item.current_attachment_id}`;
+                const rowKey = getRowKey(item);
+                const rowSync = rowSyncMap[rowKey];
+                const isRowSyncing = Boolean(rowSync?.syncing);
+                const isApplied = prop?.status === "applied";
+                const canCheck = Boolean(
+                  !isRowSyncing && prop && (prop.status === "draft" || prop.status === "approved")
+                );
 
                 return (
-                  <TableRow key={rowKey} hover sx={{ verticalAlign: "top" }}>
+                  <TableRow
+                    key={rowKey}
+                    hover
+                    sx={{
+                      verticalAlign: "top",
+                      bgcolor: isApplied ? "rgba(46, 125, 50, 0.04)" : undefined,
+                      transition: "background-color 0.2s ease",
+                    }}
+                  >
                     <TableCell padding="checkbox">
                       {canCheck && prop && (
                         <Checkbox
@@ -861,6 +1198,7 @@ export default function ProductHarvesterPage() {
                             borderColor: "divider",
                             bgcolor: "grey.100",
                             flexShrink: 0,
+                            opacity: isApplied ? 0.65 : 1,
                           }}
                         />
                         <Box sx={{ minWidth: 0 }}>
@@ -877,8 +1215,12 @@ export default function ProductHarvesterPage() {
                           <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ mt: 0.5, gap: 0.5 }}>
                             <Chip
                               size="small"
-                              color="error"
-                              label={`${item.current_width}×${item.current_height}px`}
+                              color={isApplied ? "default" : "error"}
+                              label={
+                                isApplied
+                                  ? `Was ${item.current_width}×${item.current_height}px`
+                                  : `${item.current_width}×${item.current_height}px`
+                              }
                             />
                             <Chip
                               size="small"
@@ -908,105 +1250,186 @@ export default function ProductHarvesterPage() {
                       </Stack>
                     </TableCell>
 
-                    {/* Middle: Proposed Candidate */}
+                    {/* Middle: Proposed Candidate or Live Background Sync Preview */}
                     <TableCell>
-                      {prop ? (
-                        <Stack direction="row" spacing={1.5} alignItems="flex-start">
-                          <Link
-                            href={prop.applied_image_url || prop.selected_image_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                          >
+                      {isRowSyncing ? (
+                        <Stack direction="row" spacing={1.5} alignItems="center" sx={{ py: 0.5 }}>
+                          {rowSync?.previewUrl ? (
                             <Box
                               component="img"
-                              src={prop.applied_image_url || prop.selected_image_url}
-                              alt={prop.selected_alt_text}
+                              src={rowSync.previewUrl}
+                              alt="Uploading preview"
                               sx={{
                                 width: 84,
                                 height: 84,
                                 objectFit: "contain",
                                 borderRadius: 1,
                                 border: "2px solid",
-                                borderColor: prop.status === "applied" ? "success.main" : "primary.main",
+                                borderColor: "info.main",
                                 bgcolor: "common.white",
                                 flexShrink: 0,
                               }}
                             />
-                          </Link>
-                          <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+                          ) : (
+                            <Box
+                              sx={{
+                                width: 56,
+                                height: 56,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                              }}
+                            >
+                              <CircularProgress size={22} />
+                            </Box>
+                          )}
+                          <Box sx={{ minWidth: 0 }}>
                             <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" sx={{ gap: 0.5 }}>
                               <Chip
                                 size="small"
-                                color={STATUS_COLORS[prop.status] || "default"}
-                                label={prop.status.toUpperCase()}
+                                color="info"
+                                icon={<CircularProgress size={12} color="inherit" />}
+                                label={rowSync?.label || "Syncing..."}
                               />
-                              <Chip
-                                size="small"
-                                color="success"
-                                variant="outlined"
-                                label={`${prop.applied_width || prop.selected_width}×${prop.applied_height || prop.selected_height}px`}
-                              />
-                              <Chip
-                                size="small"
-                                label={`${Math.round((prop.match_confidence || 0) * 100)}% match`}
-                              />
+                              {rowSync?.dimensionsLabel && (
+                                <Chip
+                                  size="small"
+                                  color="success"
+                                  variant="outlined"
+                                  label={rowSync.dimensionsLabel}
+                                />
+                              )}
                             </Stack>
-                            {prop.source_product_url ? (
-                              <Link
-                                href={prop.source_product_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                variant="body2"
-                                display="block"
-                                sx={{ mt: 0.5 }}
-                              >
-                                {prop.source_product_title} &#8599;
-                              </Link>
-                            ) : (
-                              <Typography variant="body2" sx={{ mt: 0.5 }}>
-                                {prop.source_product_title}
-                              </Typography>
-                            )}
-                            <Typography variant="caption" color="text.secondary" display="block">
-                              {prop.match_rationale}
+                            <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.75 }}>
+                              Running in the background — you can continue working on other rows.
                             </Typography>
-
-                            {/* Alternate candidate thumbnails */}
-                            {prop.status !== "applied" && prop.candidate_images?.length > 1 && (
-                              <Stack direction="row" spacing={0.75} sx={{ mt: 1, overflowX: "auto", pb: 0.5 }}>
-                                {prop.candidate_images.slice(0, 8).map((cand) => {
-                                  const isSelected = cand.url === prop.selected_image_url;
-                                  return (
-                                    <Tooltip key={cand.url} title={cand.label || `${cand.width}×${cand.height}`}>
-                                      <Box
-                                        component="img"
-                                        src={cand.url}
-                                        onClick={() => void handleSelectCandidateThumb(prop.proposal_id, cand)}
-                                        sx={{
-                                          width: 40,
-                                          height: 40,
-                                          objectFit: "cover",
-                                          borderRadius: 0.75,
-                                          cursor: "pointer",
-                                          border: "2px solid",
-                                          borderColor: isSelected ? "primary.main" : "divider",
-                                          opacity: isSelected ? 1 : 0.7,
-                                          "&:hover": { opacity: 1 },
-                                        }}
-                                      />
-                                    </Tooltip>
-                                  );
-                                })}
-                              </Stack>
-                            )}
                           </Box>
                         </Stack>
+                      ) : prop ? (
+                        <Stack spacing={1}>
+                          <Stack direction="row" spacing={1.5} alignItems="flex-start">
+                            <Link
+                              href={prop.applied_image_url || prop.selected_image_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Box
+                                component="img"
+                                src={prop.applied_image_url || prop.selected_image_url}
+                                alt={prop.selected_alt_text}
+                                sx={{
+                                  width: 84,
+                                  height: 84,
+                                  objectFit: "contain",
+                                  borderRadius: 1,
+                                  border: "2px solid",
+                                  borderColor: prop.status === "applied" ? "success.main" : "primary.main",
+                                  bgcolor: "common.white",
+                                  flexShrink: 0,
+                                }}
+                              />
+                            </Link>
+                            <Box sx={{ minWidth: 0, flexGrow: 1 }}>
+                              <Stack
+                                direction="row"
+                                spacing={0.75}
+                                alignItems="center"
+                                flexWrap="wrap"
+                                sx={{ gap: 0.5 }}
+                              >
+                                <Chip
+                                  size="small"
+                                  color={STATUS_COLORS[prop.status] || "default"}
+                                  label={prop.status.toUpperCase()}
+                                />
+                                <Chip
+                                  size="small"
+                                  color="success"
+                                  variant="outlined"
+                                  label={`${prop.applied_width || prop.selected_width}×${prop.applied_height || prop.selected_height}px`}
+                                />
+                                <Chip
+                                  size="small"
+                                  label={`${Math.round((prop.match_confidence || 0) * 100)}% match`}
+                                />
+                              </Stack>
+                              {prop.source_product_url ? (
+                                <Link
+                                  href={prop.source_product_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  variant="body2"
+                                  display="block"
+                                  sx={{ mt: 0.5 }}
+                                >
+                                  {prop.source_product_title} &#8599;
+                                </Link>
+                              ) : (
+                                <Typography variant="body2" sx={{ mt: 0.5 }}>
+                                  {prop.source_product_title}
+                                </Typography>
+                              )}
+                              <Typography variant="caption" color="text.secondary" display="block">
+                                {prop.match_rationale}
+                              </Typography>
+
+                              {/* Alternate candidate thumbnails */}
+                              {prop.status !== "applied" && prop.candidate_images?.length > 1 && (
+                                <Stack direction="row" spacing={0.75} sx={{ mt: 1, overflowX: "auto", pb: 0.5 }}>
+                                  {prop.candidate_images.slice(0, 8).map((cand) => {
+                                    const isSelected = cand.url === prop.selected_image_url;
+                                    return (
+                                      <Tooltip key={cand.url} title={cand.label || `${cand.width}×${cand.height}`}>
+                                        <Box
+                                          component="img"
+                                          src={cand.url}
+                                          onClick={() => void handleSelectCandidateThumb(prop.proposal_id, cand)}
+                                          sx={{
+                                            width: 40,
+                                            height: 40,
+                                            objectFit: "cover",
+                                            borderRadius: 0.75,
+                                            cursor: "pointer",
+                                            border: "2px solid",
+                                            borderColor: isSelected ? "primary.main" : "divider",
+                                            opacity: isSelected ? 1 : 0.7,
+                                            "&:hover": { opacity: 1 },
+                                          }}
+                                        />
+                                      </Tooltip>
+                                    );
+                                  })}
+                                </Stack>
+                              )}
+                            </Box>
+                          </Stack>
+                          {rowSync?.error && (
+                            <Alert
+                              severity="error"
+                              sx={{ py: 0, px: 1 }}
+                              onClose={() => setRowStatus(rowKey, null)}
+                            >
+                              {rowSync.error}
+                            </Alert>
+                          )}
+                        </Stack>
                       ) : (
-                        <Typography variant="body2" color="text.secondary" sx={{ py: 2 }}>
-                          {item.istock_asset_id
-                            ? `Licensed iStock #${item.istock_asset_id} — open link on left & drop downloaded file, or upload directly.`
-                            : "No candidate matched yet — click Auto-Match, Search/URL, or Upload File."}
-                        </Typography>
+                        <Stack spacing={1}>
+                          <Typography variant="body2" color="text.secondary" sx={{ py: 1.5 }}>
+                            {item.istock_asset_id
+                              ? `Licensed iStock #${item.istock_asset_id} — open link on left & drop downloaded file, or upload directly.`
+                              : "No candidate matched yet — click Auto-Match, Search/URL, or Upload."}
+                          </Typography>
+                          {rowSync?.error && (
+                            <Alert
+                              severity="error"
+                              sx={{ py: 0, px: 1 }}
+                              onClose={() => setRowStatus(rowKey, null)}
+                            >
+                              {rowSync.error}
+                            </Alert>
+                          )}
+                        </Stack>
                       )}
                     </TableCell>
 
@@ -1019,16 +1442,16 @@ export default function ProductHarvesterPage() {
                               size="small"
                               variant="contained"
                               color="success"
-                              disabled={Boolean(busyMessage)}
-                              onClick={() => void handleApplySingle(prop.proposal_id, item.title)}
+                              disabled={isRowSyncing || Boolean(busyMessage)}
+                              onClick={() => handleApplySingle(item, prop)}
                             >
                               Approve &amp; Apply
                             </Button>
                             <Button
                               size="small"
                               color="error"
-                              disabled={Boolean(busyMessage)}
-                              onClick={() => void handleRejectSingle(prop.proposal_id)}
+                              disabled={isRowSyncing || Boolean(busyMessage)}
+                              onClick={() => handleRejectSingle(item, prop.proposal_id)}
                             >
                               Reject
                             </Button>
@@ -1039,8 +1462,8 @@ export default function ProductHarvesterPage() {
                             size="small"
                             color="warning"
                             variant="outlined"
-                            disabled={Boolean(busyMessage)}
-                            onClick={() => void handleRollbackSingle(prop.proposal_id, item.title)}
+                            disabled={isRowSyncing || Boolean(busyMessage)}
+                            onClick={() => handleRollbackSingle(item, prop.proposal_id)}
                           >
                             Rollback
                           </Button>
@@ -1049,7 +1472,7 @@ export default function ProductHarvesterPage() {
                           <Button
                             size="small"
                             variant="outlined"
-                            disabled={Boolean(busyMessage)}
+                            disabled={isRowSyncing || Boolean(busyMessage)}
                             onClick={() => openSearchDrawer(item)}
                           >
                             Search / URL
@@ -1058,7 +1481,7 @@ export default function ProductHarvesterPage() {
                             size="small"
                             variant="outlined"
                             component="label"
-                            disabled={Boolean(busyMessage)}
+                            disabled={isRowSyncing || Boolean(busyMessage)}
                           >
                             Upload
                             <input
@@ -1084,6 +1507,28 @@ export default function ProductHarvesterPage() {
           </TableBody>
         </Table>
       </TableContainer>
+
+      {/* Non-layout-shifting Background Sync Toast */}
+      <Snackbar
+        open={Boolean(toast)}
+        autoHideDuration={4500}
+        onClose={(_, reason) => {
+          if (reason === "clickaway") return;
+          setToast(null);
+        }}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}
+      >
+        {toast ? (
+          <Alert
+            severity={toast.severity}
+            variant="filled"
+            onClose={() => setToast(null)}
+            sx={{ boxShadow: 4 }}
+          >
+            {toast.message}
+          </Alert>
+        ) : undefined}
+      </Snackbar>
 
       {/* Candidate Picker / Custom URL Drawer */}
       <Drawer
@@ -1120,8 +1565,8 @@ export default function ProductHarvesterPage() {
                 />
                 <Button
                   variant="contained"
-                  disabled={!drawerUrl.trim() || Boolean(busyMessage)}
-                  onClick={() => void handleExtractFromUrl()}
+                  disabled={!drawerUrl.trim()}
+                  onClick={() => handleExtractFromUrl()}
                 >
                   Extract
                 </Button>
@@ -1183,7 +1628,7 @@ export default function ProductHarvesterPage() {
                             <Box
                               component="img"
                               src={im.url}
-                              onClick={() => void handlePickSourceProductImage(sp, im)}
+                              onClick={() => handlePickSourceProductImage(sp, im)}
                               sx={{
                                 width: 76,
                                 height: 76,
