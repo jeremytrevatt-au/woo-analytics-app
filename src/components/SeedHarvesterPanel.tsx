@@ -719,6 +719,14 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                 color="default"
                 label={`Parent Default: ${dims.weight}g • ${dims.length}×${dims.width}×${dims.height}cm`}
               />
+              {Array.isArray(p.category_labels) && p.category_labels.length > 1 && (
+                <Chip
+                  size="small"
+                  color="info"
+                  variant="outlined"
+                  label={`Categories: ${p.category_labels.join(" • ")}`}
+                />
+              )}
               {p.ai_generated_copy && (
                 <Chip
                   size="small"
@@ -1939,11 +1947,23 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                   >
                     <MenuItem value="Microgreen Seeds">Microgreen Seeds</MenuItem>
                     <MenuItem value="Sprouting Seeds">Sprouting Seeds</MenuItem>
-                    <MenuItem value="Vegetable Seeds">Vegetable Seeds</MenuItem>
-                    <MenuItem value="Herb Seeds">Herb Seeds</MenuItem>
-                    <MenuItem value="Green Manure Seeds">Green Manure Seeds</MenuItem>
+                    <MenuItem value="Baby Leaf & Salad Greens">Baby Leaf &amp; Salad Greens</MenuItem>
+                    <MenuItem value="Brassicas & Leafy Vegetables">Brassicas &amp; Leafy Vegetables</MenuItem>
+                    <MenuItem value="Asian Vegetable Greens">Asian Vegetable Greens</MenuItem>
+                    <MenuItem value="Root & Garden Vegetables">Root &amp; Garden Vegetables</MenuItem>
+                    <MenuItem value="Culinary Herb Seeds">Culinary Herb Seeds</MenuItem>
+                    <MenuItem value="Basil Seeds">Basil Seeds</MenuItem>
+                    <MenuItem value="Tea & Medicinal Herbs">Tea &amp; Medicinal Herbs</MenuItem>
                     <MenuItem value="Onion Bulbs">Onion Bulbs</MenuItem>
-                    <MenuItem value="Seeds">Seeds</MenuItem>
+                    <MenuItem value="Shallot & Leek Bulbs">Shallot &amp; Leek Bulbs</MenuItem>
+                    <MenuItem value="Garlic Bulbs">Garlic Bulbs</MenuItem>
+                    <MenuItem value="Edible & Cut Flower Seeds">Edible &amp; Cut Flower Seeds</MenuItem>
+                    <MenuItem value="Bee & Pollinator Seed Mixes">Bee &amp; Pollinator Seed Mixes</MenuItem>
+                    <MenuItem value="Flowering Bulbs & Corms">Flowering Bulbs &amp; Corms</MenuItem>
+                    <MenuItem value="Green Manure & Soil Builders">Green Manure &amp; Soil Builders</MenuItem>
+                    <MenuItem value="Nitrogen-Fixing Legumes">Nitrogen-Fixing Legumes</MenuItem>
+                    <MenuItem value="Pasture & Grazing Grains">Pasture &amp; Grazing Grains</MenuItem>
+                    <MenuItem value="Poultry, Forage & Pet Greens">Poultry, Forage &amp; Pet Greens</MenuItem>
                   </Select>
                 </FormControl>
               </Grid>
