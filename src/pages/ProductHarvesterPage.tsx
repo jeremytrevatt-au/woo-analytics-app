@@ -20,6 +20,8 @@ import {
   Select,
   Snackbar,
   Stack,
+  Tab,
+  Tabs,
   Table,
   TableBody,
   TableCell,
@@ -51,8 +53,12 @@ import {
   updateHarvesterProposal,
   uploadAndApplyHarvesterImage,
 } from "../api/harvesterApi";
+import SeedHarvesterPanel from "../components/SeedHarvesterPanel";
 
 const SOURCE_LABELS: Record<string, string> = {
+  ausallium: "Ausallium",
+  seedmart: "Seedmart",
+  happy_valley_seeds: "Happy Valley Seeds",
   bootstrap_farmer: "Bootstrap Farmer",
   greenstalk: "GreenStalk",
   ladbrooke: "Ladbrooke",
@@ -169,6 +175,17 @@ async function prepareImageForUpload(file: File): Promise<PreparedUploadImage> {
 }
 
 export default function ProductHarvesterPage() {
+  const initialParams = useMemo(() => {
+    if (typeof window === "undefined") return { tab: "seeds" as const, type: "" };
+    const sp = new URLSearchParams(window.location.search);
+    const t = sp.get("tab");
+    return {
+      tab: t === "images" ? ("images" as const) : ("seeds" as const),
+      type: sp.get("type") || "",
+    };
+  }, []);
+
+  const [activeTab, setActiveTab] = useState<"seeds" | "images">(initialParams.tab);
   const [overview, setOverview] = useState<HarvesterOverview | null>(null);
   const [items, setItems] = useState<HarvesterBacklogItem[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -824,36 +841,58 @@ export default function ProductHarvesterPage() {
             Product Harvester
           </Typography>
           <Typography variant="body2" color="text.secondary">
-            Automated supplier catalogue harvesting &amp; Google Merchant Centre (&ge;500&times;500px) image matching
+            Automated seed &amp; supplier catalogue synchronisation, smart supplier selection &amp; GMC (&ge;500&times;500px) image matching
           </Typography>
         </Box>
-        <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
-          {activeBackgroundCount > 0 && (
-            <Chip
-              color="info"
-              icon={<CircularProgress size={14} color="inherit" />}
-              label={`Syncing ${activeBackgroundCount} in background...`}
-              sx={{ fontWeight: 600 }}
-            />
-          )}
-          <Button variant="contained" onClick={() => void handleAutoMatch()} disabled={Boolean(busyMessage)}>
-            Auto-Match Visible Queue
-          </Button>
-          <Button
-            variant="contained"
-            color="success"
-            disabled={Boolean(busyMessage) || actionableProposals.length === 0}
-            onClick={() => void handleBulkApply()}
-          >
-            {checkedIds.length > 0
-              ? `Apply Checked (${checkedIds.length})`
-              : `Apply All Ready (${actionableProposals.length})`}
-          </Button>
-          <Button variant="outlined" onClick={() => void handleRefreshFeeds()} disabled={Boolean(busyMessage)}>
-            Refresh GMC Feeds ({overview?.active_feeds?.length || 0})
-          </Button>
-        </Stack>
+        {activeTab === "images" && (
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+            {activeBackgroundCount > 0 && (
+              <Chip
+                color="info"
+                icon={<CircularProgress size={14} color="inherit" />}
+                label={`Syncing ${activeBackgroundCount} in background...`}
+                sx={{ fontWeight: 600 }}
+              />
+            )}
+            <Button variant="contained" onClick={() => void handleAutoMatch()} disabled={Boolean(busyMessage)}>
+              Auto-Match Visible Queue
+            </Button>
+            <Button
+              variant="contained"
+              color="success"
+              disabled={Boolean(busyMessage) || actionableProposals.length === 0}
+              onClick={() => void handleBulkApply()}
+            >
+              {checkedIds.length > 0
+                ? `Apply Checked (${checkedIds.length})`
+                : `Apply All Ready (${actionableProposals.length})`}
+            </Button>
+            <Button variant="outlined" onClick={() => void handleRefreshFeeds()} disabled={Boolean(busyMessage)}>
+              Refresh GMC Feeds ({overview?.active_feeds?.length || 0})
+            </Button>
+          </Stack>
+        )}
       </Stack>
+
+      <Paper variant="outlined" sx={{ px: 2 }}>
+        <Tabs
+          value={activeTab}
+          onChange={(_, v: "seeds" | "images") => setActiveTab(v)}
+          textColor="primary"
+          indicatorColor="primary"
+        >
+          <Tab value="seeds" label="Seed & Supplier Sync" />
+          <Tab
+            value="images"
+            label={`GMC Image Replacements (${overview?.summary?.primary_active_under_min ?? "≥500px"})`}
+          />
+        </Tabs>
+      </Paper>
+
+      {activeTab === "seeds" ? (
+        <SeedHarvesterPanel initialTypeFilter={initialParams.type} />
+      ) : (
+        <>
 
       {busyMessage && (
         <Alert severity="info" icon={<CircularProgress size={18} />}>
@@ -1507,6 +1546,10 @@ export default function ProductHarvesterPage() {
           </TableBody>
         </Table>
       </TableContainer>
+
+      {/* Non-layout-shifting Background Sync Toast */}
+        </>
+      )}
 
       {/* Non-layout-shifting Background Sync Toast */}
       <Snackbar

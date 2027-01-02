@@ -9,6 +9,9 @@ export interface HarvesterSourceInfo {
   base_url: string;
   adapter: string;
   currency: string;
+  default_sku_prefix?: string;
+  is_seed_supplier?: boolean;
+  supplier_priority?: number;
   supports_catalog_sync: boolean;
   product_count: number;
   last_harvested_at: string | null;
@@ -311,4 +314,269 @@ export function refreshHarvesterFeeds(feedIds?: number[]): Promise<{
     method: "POST",
     body: JSON.stringify({ feed_ids: feedIds ?? [] }),
   });
+}
+
+// ----------------------------------------------------------------------
+// Seed & Supplier Synchronisation + Notifications API
+// ----------------------------------------------------------------------
+
+export type SeedProposalType = "new_product" | "sku_mapping" | "price_update" | "new_variation";
+export type SeedProposalStatus = "draft" | "approved" | "applied" | "rejected";
+
+export interface HarvesterNotificationSummary {
+  total_pending: number;
+  seed_pending: number;
+  seed_by_type: Record<string, number>;
+  image_pending: number;
+  last_sync_at: string | null;
+  last_availability_updated: number;
+}
+
+export interface SeedPricingConfig {
+  standard_pack_grams: number[];
+  repack_tier_multipliers: Record<string, number>;
+  min_pack_retail_aud: number;
+  round_repack_to_whole_dollar: boolean;
+  price_change_threshold_aud: number;
+  ausallium_wholesale_discount_pct: number;
+  default_shipping_class?: string;
+  auto_apply_availability?: boolean;
+  auto_apply_price_updates?: boolean;
+  auto_apply_new_variations?: boolean;
+  auto_apply_sku_mappings?: boolean;
+  auto_sku_mapping_min_confidence?: number;
+  auto_apply_new_products?: boolean;
+  use_vertex_ai_copy?: boolean;
+  send_digest_notifications?: boolean;
+  notification_recipient?: string;
+  updated_at?: string;
+  updated_by?: string;
+}
+
+export interface SeedProposalItem {
+  proposal_id: string;
+  target_key: string;
+  created_date: string;
+  created_at: string;
+  updated_at: string;
+  proposal_type: SeedProposalType;
+  status: SeedProposalStatus;
+  source_key: string;
+  supplier_id: number;
+  supplier_name: string;
+  entity_id: number;
+  sku: string;
+  title: string;
+  source_product_title: string;
+  source_product_url: string;
+  image_url: string;
+  match_confidence: number;
+  summary_text: string;
+  payload: Record<string, any>;
+  applied_result: Record<string, any>;
+  approved_by?: string | null;
+  applied_by?: string | null;
+  applied_at?: string | null;
+}
+
+export interface SeedAvailabilityChange {
+  entity_id: number;
+  parent_id: number;
+  sku: string;
+  title?: string;
+  physical_units: number;
+  before: { post_status: string; stock_status: string; backorders: string };
+  after: { post_status: string; stock_status: string; backorders: string };
+  reason: string;
+}
+
+export interface SeedSyncRunRecord {
+  run_id: string;
+  run_date: string;
+  started_at: string;
+  completed_at: string;
+  trigger_source: string;
+  dry_run: boolean;
+  status: string;
+  sources_synced: Array<{
+    source_key: string;
+    total_products: number;
+    new_products: number;
+    changed_products: number;
+    cached?: boolean;
+  }>;
+  availability_updated_count: number;
+  availability_changes: SeedAvailabilityChange[];
+  proposals_created_count: number;
+  proposals_refreshed_count: number;
+  notification_sent: boolean;
+  summary: Record<string, any>;
+}
+
+export interface SeedHarvesterOverview {
+  woo_summary: {
+    seed_parent_products: number;
+    total_variations: number;
+    mapped_variations: number;
+    unmapped_variations: number;
+    physical_in_stock_variations: number;
+  };
+  suppliers: Array<{
+    id: number | string;
+    name: string;
+    default_sku_prefix?: string;
+    default_currency?: string;
+  }>;
+  seed_sources: HarvesterSourceInfo[];
+  proposal_counts: {
+    pending_total: number;
+    pending_by_type: Record<string, number>;
+    by_status: Record<string, number>;
+  };
+  pricing_config: SeedPricingConfig;
+  recent_runs: SeedSyncRunRecord[];
+}
+
+export interface SeedSyncExecutionResponse {
+  run: SeedSyncRunRecord;
+  dry_run: boolean;
+  sources_synced: SeedSyncRunRecord["sources_synced"];
+  evaluated_woo_products: number;
+  mapped_variations_checked: number;
+  availability_updated_count: number;
+  availability_changes: SeedAvailabilityChange[];
+  supplier_selection_decisions: Array<{
+    product_id: number;
+    title: string;
+    active_source_key: string;
+    active_supplier_name: string;
+    reason: string;
+    suppliers: Array<{
+      source_key: string;
+      supplier_name: string;
+      any_supplier_in_stock: boolean;
+      any_ny_physical: boolean;
+      effective_price_per_kg: number | null;
+    }>;
+  }>;
+  candidate_counts_by_type: Record<string, number>;
+  auto_applied_count?: number;
+  auto_applied_counts?: Record<string, number>;
+  proposals_created_count: number;
+  proposals_refreshed_count: number;
+  preview_proposals: SeedProposalItem[];
+  notification: Record<string, any> | null;
+}
+
+export function notifyHarvesterBellRefresh(): void {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event("nya-harvester-notifications-changed"));
+  }
+}
+
+export function getHarvesterNotifications(): Promise<HarvesterNotificationSummary> {
+  return fetchJson<HarvesterNotificationSummary>("/api/v1/harvester/notifications");
+}
+
+export function getSeedHarvesterOverview(): Promise<SeedHarvesterOverview> {
+  return fetchJson<SeedHarvesterOverview>("/api/v1/harvester/seed/overview");
+}
+
+export function listSeedHarvesterProposals(params: {
+  proposal_type?: string;
+  status?: string;
+  source_key?: string;
+  search?: string;
+}): Promise<{
+  total: number;
+  counts: SeedHarvesterOverview["proposal_counts"];
+  items: SeedProposalItem[];
+}> {
+  const qs = new URLSearchParams();
+  if (params.proposal_type) qs.set("proposal_type", params.proposal_type);
+  if (params.status) qs.set("status", params.status);
+  if (params.source_key) qs.set("source_key", params.source_key);
+  if (params.search?.trim()) qs.set("search", params.search.trim());
+  const suffix = qs.toString();
+  return fetchJson(`/api/v1/harvester/seed/proposals${suffix ? `?${suffix}` : ""}`);
+}
+
+export async function runSeedHarvesterSync(payload: {
+  dry_run?: boolean;
+  refresh_sources?: boolean;
+  send_notification?: boolean;
+  force_send_on_staging?: boolean;
+}): Promise<SeedSyncExecutionResponse> {
+  const res = await fetchJson<SeedSyncExecutionResponse>("/api/v1/harvester/seed/run-sync", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+  notifyHarvesterBellRefresh();
+  return res;
+}
+
+export async function updateSeedHarvesterProposal(
+  proposalId: string,
+  payload: {
+    status?: SeedProposalStatus;
+    title?: string;
+    sku?: string;
+    payload?: Record<string, any>;
+  }
+): Promise<SeedProposalItem> {
+  const res = await fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }
+  );
+  notifyHarvesterBellRefresh();
+  return res;
+}
+
+export async function applySeedHarvesterProposal(proposalId: string): Promise<SeedProposalItem> {
+  const res = await fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/apply`,
+    {
+      method: "POST",
+    }
+  );
+  notifyHarvesterBellRefresh();
+  return res;
+}
+
+export async function bulkApplySeedHarvesterProposals(proposalIds: string[]): Promise<{
+  applied_count: number;
+  error_count: number;
+  applied: SeedProposalItem[];
+  errors: Array<{ proposal_id: string; error: string }>;
+}> {
+  const res = await fetchJson<{
+    applied_count: number;
+    error_count: number;
+    applied: SeedProposalItem[];
+    errors: Array<{ proposal_id: string; error: string }>;
+  }>("/api/v1/harvester/seed/proposals/bulk-apply", {
+    method: "POST",
+    body: JSON.stringify({ proposal_ids: proposalIds }),
+  });
+  notifyHarvesterBellRefresh();
+  return res;
+}
+
+export function updateSeedPricingConfig(payload: SeedPricingConfig): Promise<SeedPricingConfig> {
+  return fetchJson<SeedPricingConfig>("/api/v1/harvester/seed/pricing-config", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function generateSeedProposalSeo(proposalId: string): Promise<SeedProposalItem> {
+  return fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/generate-seo`,
+    {
+      method: "POST",
+    }
+  );
 }

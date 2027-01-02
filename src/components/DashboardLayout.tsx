@@ -6,6 +6,7 @@ import { useState } from "react";
 import FilterBar from "./FilterBar";
 import ApiDebugPanel from "./ApiDebugPanel";
 import ChatNotificationBell from "./ChatNotificationBell";
+import HarvesterNotificationBell from "./HarvesterNotificationBell";
 
 type Props = {
   children: React.ReactNode;
@@ -98,6 +99,7 @@ function DashboardLayout({ children }: Props) {
               Natural Yield Analytics
             </Typography>
           </Stack>
+          <HarvesterNotificationBell />
           <ChatNotificationBell />
           <ApiDebugPanel />
         </Toolbar>

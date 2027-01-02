@@ -7,6 +7,7 @@ export type Supplier = {
   email: string;
   default_currency: string;
   default_lead_time_days: number;
+  default_sku_prefix?: string;
   catalog_spreadsheet_id?: string;
   catalog_sheet_tab?: string;
   created_at?: string;

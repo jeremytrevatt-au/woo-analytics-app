@@ -1121,3 +1121,15 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
    2. Surfaced site-wide `Avg RM Score` and `avg gain` on the top KPI summary card and increased the Proposals tab fetch limit to 500 with authoritative total count.
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
+## 2027-01-02 03:25 UTC — Seed & Supplier Sync UI, Default SKU Prefix, Notification Bell & Editable Sync Preferences
+
+1. TODOs completed since the previous main push:
+   1. Suppliers Default SKU Prefix (`SuppliersPage.tsx`, `SupplierModal.tsx`, `suppliersApi.ts`): added `Default SKU Prefix` column chips (`BSF`, `GS`, `SD-AL`, `SD-HV`, `SD-SM`, etc.) on `/suppliers` and editable prefix input in the Add/Edit Supplier modal.
+   2. Top-bar Pending Proposal Notification Bell (`HarvesterNotificationBell.tsx`, `DashboardLayout.tsx`): added 60-second polling badge in the global app header linking directly to `/product-harvester` when pending seed/supplier proposals await review.
+   3. Seed & Supplier Sync Workspace (`SeedHarvesterPanel.tsx`, `ProductHarvesterPage.tsx`, `harvesterApi.ts`):
+      - Added top-level tabs on `/product-harvester` for **Seed & Supplier Sync** and **GMC Image Replacements (<500px)**.
+      - Added KPI summary cards, active sync-policy summary chips (`Stock/Backorders`, `Price Updates`, `New Pack Sizes`, `SKU Mappings`, `New Products` showing `Auto-Apply` vs `Manual Approval`), `Harvest Suppliers`, `Run Daily Sync Now`, `Send Digest Email`, bulk `Approve & Apply Selected`, proposal type/status/search filters, and detailed proposal review/edit drawer (SKU, title, shipping class, pack variations with weight/dimensions/WSVI group, supplier image preview, Vertex AI short & full HTML descriptions, and Rank Math SEO fields).
+      - Added **Sync Preferences & Pricing** configuration modal (`GET/PUT /api/v1/harvester/seed/pricing-config`) allowing operators to toggle automatic vs manual application per update type (`availability`, `price_update` on existing mapped products, `new_variation`, `sku_mapping` + minimum confidence threshold, `new_product`), toggle Vertex AI copy generation and email digests, set a notification email override and default shipping class, and tune Ausallium/Seedmart repack tier multipliers.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.

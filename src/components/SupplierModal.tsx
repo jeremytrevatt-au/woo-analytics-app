@@ -1,5 +1,14 @@
 import { useState, useEffect } from "react";
-import { Dialog, DialogTitle, DialogContent, DialogActions, Button, TextField, Grid, CircularProgress } from "@mui/material";
+import {
+  Dialog,
+  DialogTitle,
+  DialogContent,
+  DialogActions,
+  Button,
+  TextField,
+  Grid,
+  CircularProgress,
+} from "@mui/material";
 import { Supplier, suppliersApi } from "../api/suppliersApi";
 
 interface Props {
@@ -13,7 +22,8 @@ const defaultSupplier: Partial<Supplier> = {
   contact_name: "",
   email: "",
   default_currency: "AUD",
-  default_lead_time_days: 0
+  default_lead_time_days: 0,
+  default_sku_prefix: "",
 };
 
 export default function SupplierModal({ open, onClose, supplier }: Props) {
@@ -23,13 +33,13 @@ export default function SupplierModal({ open, onClose, supplier }: Props) {
 
   useEffect(() => {
     if (open) {
-      setFormData(supplier || defaultSupplier);
+      setFormData(supplier ? { ...defaultSupplier, ...supplier } : defaultSupplier);
       setError(null);
     }
   }, [open, supplier]);
 
   const handleChange = (field: keyof Supplier, value: any) => {
-    setFormData(prev => ({ ...prev, [field]: value }));
+    setFormData((prev) => ({ ...prev, [field]: value }));
   };
 
   const handleSave = async () => {
@@ -38,13 +48,21 @@ export default function SupplierModal({ open, onClose, supplier }: Props) {
       return;
     }
 
+    const payload: Partial<Supplier> = {
+      ...formData,
+      default_sku_prefix: (formData.default_sku_prefix || "")
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, "")
+        .trim(),
+    };
+
     setSaving(true);
     setError(null);
     try {
       if (formData.id) {
-        await suppliersApi.update(formData.id, formData);
+        await suppliersApi.update(formData.id, payload);
       } else {
-        await suppliersApi.create(formData);
+        await suppliersApi.create(payload);
       }
       onClose(true);
     } catch (err: any) {
@@ -60,7 +78,7 @@ export default function SupplierModal({ open, onClose, supplier }: Props) {
       <DialogContent dividers>
         {error && <div style={{ color: "red", marginBottom: "1rem" }}>{error}</div>}
         <Grid container spacing={2}>
-          <Grid item xs={12}>
+          <Grid item xs={12} sm={8}>
             <TextField
               fullWidth
               label="Supplier Name"
@@ -68,6 +86,19 @@ export default function SupplierModal({ open, onClose, supplier }: Props) {
               onChange={(e) => handleChange("name", e.target.value)}
               margin="normal"
               required
+            />
+          </Grid>
+          <Grid item xs={12} sm={4}>
+            <TextField
+              fullWidth
+              label="Default SKU Prefix"
+              placeholder="e.g. BSF, SD-AL"
+              value={formData.default_sku_prefix || ""}
+              onChange={(e) =>
+                handleChange("default_sku_prefix", e.target.value.toUpperCase())
+              }
+              helperText="Used for harvested SKUs"
+              margin="normal"
             />
           </Grid>
           <Grid item xs={12} sm={6}>
@@ -104,15 +135,19 @@ export default function SupplierModal({ open, onClose, supplier }: Props) {
               label="Default Lead Time (Days)"
               type="number"
               value={formData.default_lead_time_days || 0}
-              onChange={(e) => handleChange("default_lead_time_days", parseInt(e.target.value) || 0)}
+              onChange={(e) =>
+                handleChange("default_lead_time_days", parseInt(e.target.value, 10) || 0)
+              }
               margin="normal"
             />
           </Grid>
         </Grid>
       </DialogContent>
       <DialogActions>
-        <Button onClick={() => onClose(false)} disabled={saving}>Cancel</Button>
-        <Button onClick={handleSave} variant="contained" disabled={saving}>
+        <Button onClick={() => onClose(false)} disabled={saving}>
+          Cancel
+        </Button>
+        <Button onClick={() => void handleSave()} variant="contained" disabled={saving}>
           {saving ? <CircularProgress size={24} /> : "Save"}
         </Button>
       </DialogActions>

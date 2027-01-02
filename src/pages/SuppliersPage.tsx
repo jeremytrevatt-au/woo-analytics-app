@@ -1,5 +1,19 @@
 import { useState, useEffect } from "react";
-import { Box, Typography, Button, Paper, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, IconButton, CircularProgress } from "@mui/material";
+import {
+  Box,
+  Typography,
+  Button,
+  Paper,
+  Table,
+  TableBody,
+  TableCell,
+  TableContainer,
+  TableHead,
+  TableRow,
+  IconButton,
+  CircularProgress,
+  Chip,
+} from "@mui/material";
 import AddIcon from "@mui/icons-material/Add";
 import EditIcon from "@mui/icons-material/Edit";
 import DeleteIcon from "@mui/icons-material/Delete";
@@ -10,7 +24,7 @@ export default function SuppliersPage() {
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
+
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(null);
 
@@ -28,7 +42,7 @@ export default function SuppliersPage() {
   };
 
   useEffect(() => {
-    loadSuppliers();
+    void loadSuppliers();
   }, []);
 
   const handleAdd = () => {
@@ -54,7 +68,7 @@ export default function SuppliersPage() {
   const handleModalClose = (saved: boolean) => {
     setModalOpen(false);
     if (saved) {
-      loadSuppliers();
+      void loadSuppliers();
     }
   };
 
@@ -63,7 +77,7 @@ export default function SuppliersPage() {
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', justifyContent: 'space-between', mb: 3 }}>
+      <Box sx={{ display: "flex", justifyContent: "space-between", mb: 3 }}>
         <Typography variant="h4">Suppliers</Typography>
         <Button variant="contained" startIcon={<AddIcon />} onClick={handleAdd}>
           New Supplier
@@ -75,6 +89,7 @@ export default function SuppliersPage() {
           <TableHead>
             <TableRow>
               <TableCell>Name</TableCell>
+              <TableCell>Default SKU Prefix</TableCell>
               <TableCell>Contact Name</TableCell>
               <TableCell>Email</TableCell>
               <TableCell>Default Currency</TableCell>
@@ -85,21 +100,48 @@ export default function SuppliersPage() {
           <TableBody>
             {suppliers.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={6} align="center">No suppliers found.</TableCell>
+                <TableCell colSpan={7} align="center">
+                  No suppliers found.
+                </TableCell>
               </TableRow>
             ) : (
               suppliers.map((supplier) => (
                 <TableRow key={supplier.id} hover>
-                  <TableCell>{supplier.name}</TableCell>
+                  <TableCell sx={{ fontWeight: 600 }}>{supplier.name}</TableCell>
+                  <TableCell>
+                    {supplier.default_sku_prefix ? (
+                      <Chip
+                        size="small"
+                        label={supplier.default_sku_prefix}
+                        color="primary"
+                        variant="outlined"
+                        sx={{ fontFamily: "monospace", fontWeight: 700 }}
+                      />
+                    ) : (
+                      <Typography variant="caption" color="text.secondary">
+                        —
+                      </Typography>
+                    )}
+                  </TableCell>
                   <TableCell>{supplier.contact_name}</TableCell>
                   <TableCell>{supplier.email}</TableCell>
                   <TableCell>{supplier.default_currency}</TableCell>
                   <TableCell>{supplier.default_lead_time_days}</TableCell>
                   <TableCell align="right">
-                    <IconButton size="small" onClick={() => handleEdit(supplier)} color="primary">
+                    <IconButton
+                      size="small"
+                      aria-label={`Edit ${supplier.name}`}
+                      onClick={() => handleEdit(supplier)}
+                      color="primary"
+                    >
                       <EditIcon />
                     </IconButton>
-                    <IconButton size="small" onClick={() => handleDelete(supplier.id)} color="error">
+                    <IconButton
+                      size="small"
+                      aria-label={`Delete ${supplier.name}`}
+                      onClick={() => void handleDelete(supplier.id)}
+                      color="error"
+                    >
                       <DeleteIcon />
                     </IconButton>
                   </TableCell>
@@ -110,10 +152,10 @@ export default function SuppliersPage() {
         </Table>
       </TableContainer>
 
-      <SupplierModal 
-        open={modalOpen} 
-        onClose={handleModalClose} 
-        supplier={selectedSupplier} 
+      <SupplierModal
+        open={modalOpen}
+        onClose={handleModalClose}
+        supplier={selectedSupplier}
       />
     </Box>
   );

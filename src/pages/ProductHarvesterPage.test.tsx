@@ -17,7 +17,96 @@ vi.mock("../api/harvesterApi", () => ({
   searchHarvesterSources: vi.fn(),
   createHarvesterProposalFromUrl: vi.fn(),
   createHarvesterProposalFromSourceProduct: vi.fn(),
+  getSeedHarvesterOverview: vi.fn(),
+  listSeedHarvesterProposals: vi.fn(),
+  runSeedHarvesterSync: vi.fn(),
+  updateSeedHarvesterProposal: vi.fn(),
+  applySeedHarvesterProposal: vi.fn(),
+  bulkApplySeedHarvesterProposals: vi.fn(),
+  updateSeedPricingConfig: vi.fn(),
+  generateSeedProposalSeo: vi.fn(),
+  notifyHarvesterBellRefresh: vi.fn(),
 }));
+
+const MOCK_SEED_OVERVIEW: harvesterApi.SeedHarvesterOverview = {
+  woo_summary: {
+    seed_parent_products: 32,
+    total_variations: 148,
+    mapped_variations: 12,
+    unmapped_variations: 136,
+    physical_in_stock_variations: 44,
+  },
+  suppliers: [
+    { id: 3, name: "Ausallium", default_sku_prefix: "SD-AL", default_currency: "AUD" },
+    { id: 9, name: "Seedmart", default_sku_prefix: "SD-SM", default_currency: "AUD" },
+  ],
+  seed_sources: [
+    {
+      source_key: "ausallium",
+      label: "Ausallium",
+      base_url: "https://www.ausallium.com",
+      adapter: "shopify_collections",
+      currency: "AUD",
+      default_sku_prefix: "SD-AL",
+      supports_catalog_sync: true,
+      product_count: 134,
+      last_harvested_at: "2027-01-02T00:00:00Z",
+    },
+  ],
+  proposal_counts: {
+    pending_total: 2,
+    pending_by_type: { new_product: 1, sku_mapping: 1, price_update: 0, new_variation: 0 },
+    by_status: { draft: 2, approved: 0, applied: 0, rejected: 0 },
+  },
+  pricing_config: {
+    standard_pack_grams: [50, 250, 500, 1000],
+    repack_tier_multipliers: { "50": 0.13, "250": 0.31, "500": 0.56, "1000": 1.0 },
+    min_pack_retail_aud: 6,
+    round_repack_to_whole_dollar: true,
+    price_change_threshold_aud: 1,
+    ausallium_wholesale_discount_pct: 0,
+  },
+  recent_runs: [],
+};
+
+const MOCK_SEED_PROPOSALS: {
+  total: number;
+  counts: harvesterApi.SeedHarvesterOverview["proposal_counts"];
+  items: harvesterApi.SeedProposalItem[];
+} = {
+  total: 1,
+  counts: MOCK_SEED_OVERVIEW.proposal_counts,
+  items: [
+    {
+      proposal_id: "seed-prop-1",
+      target_key: "new_product:red-komatsuna",
+      created_date: "2027-01-02",
+      created_at: "2027-01-02T00:00:00Z",
+      updated_at: "2027-01-02T00:00:00Z",
+      proposal_type: "new_product",
+      status: "draft",
+      source_key: "ausallium",
+      supplier_id: 3,
+      supplier_name: "Ausallium",
+      entity_id: 0,
+      sku: "SD-AL-KOMARED",
+      title: "Komatsuna Red Microgreen Seeds",
+      source_product_title: "Komatsuna Red",
+      source_product_url: "https://www.ausallium.com/products/komatsuna-red",
+      image_url: "https://cdn.shopify.com/komatsuna.jpg",
+      match_confidence: 1.0,
+      summary_text: "New Microgreen Seeds product from Ausallium ($56.00/kg) with 2 pack sizes",
+      payload: {
+        proposal_type: "new_product",
+        variations: [
+          { sku: "SD-AL-KOMARED-500G", size_label: "500 Grams", retail_price: 32, supplier_price: 32 },
+          { sku: "SD-AL-KOMARED-1KG", size_label: "1 Kg", retail_price: 56, supplier_price: 56 },
+        ],
+      },
+      applied_result: {},
+    },
+  ],
+};
 
 const MOCK_OVERVIEW: harvesterApi.HarvesterOverview = {
   summary: {
@@ -156,22 +245,29 @@ describe("ProductHarvesterPage", () => {
     vi.clearAllMocks();
     vi.mocked(harvesterApi.getHarvesterOverview).mockResolvedValue(MOCK_OVERVIEW);
     vi.mocked(harvesterApi.getHarvesterBacklog).mockResolvedValue(MOCK_BACKLOG);
+    vi.mocked(harvesterApi.getSeedHarvesterOverview).mockResolvedValue(MOCK_SEED_OVERVIEW);
+    vi.mocked(harvesterApi.listSeedHarvesterProposals).mockResolvedValue(MOCK_SEED_PROPOSALS);
   });
 
-  it("renders summary KPIs, supplier connectors, and matched candidate proposal", async () => {
+  it("renders Seed & Supplier Sync proposals by default and switches to GMC Image Replacements", async () => {
     render(<ProductHarvesterPage />);
 
     await waitFor(() => {
       expect(screen.getByText("Product Harvester")).toBeInTheDocument();
+      expect(screen.getByText("Komatsuna Red Microgreen Seeds")).toBeInTheDocument();
+      expect(screen.getByText("Preferred #1")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: /GMC Image Replacements/i }));
+
+    await waitFor(() => {
       expect(screen.getByText("Bootstrap Farmer 1010 Microgreen Kit | Green")).toBeInTheDocument();
       expect(screen.getByText(/1600×1600px/)).toBeInTheDocument();
       expect(screen.getByText(/91% match/)).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: /Approve & Apply/i })).toBeInTheDocument();
     });
   });
 
   it("uploads an iStock image in the background without reloading or unmounting table rows", async () => {
-    // Mock global Image to report 1200x800 dimensions immediately in JSDOM
     const OriginalImage = globalThis.Image;
     class MockImage {
       naturalWidth = 1200;
@@ -194,21 +290,19 @@ describe("ProductHarvesterPage", () => {
 
     try {
       const { container } = render(<ProductHarvesterPage />);
+      await screen.findByText("Product Harvester");
+      fireEvent.click(screen.getByRole("tab", { name: /GMC Image Replacements/i }));
 
       const siblingTitle = await screen.findByText("Bootstrap Farmer 1010 Microgreen Kit | Green");
       expect(screen.getByText("Broccoli Microgreen Seeds | 250g")).toBeInTheDocument();
       expect(harvesterApi.getHarvesterBacklog).toHaveBeenCalledTimes(1);
 
-      // Upload a file on the second row (iStock item)
       const fileInputs = container.querySelectorAll('input[type="file"]:not([multiple])');
       expect(fileInputs.length).toBe(2);
 
       const file = new File(["fake-jpeg-bytes"], "iStock-1309650150.jpg", { type: "image/jpeg" });
       fireEvent.change(fileInputs[1], { target: { files: [file] } });
 
-      // While upload is in-flight in the background:
-      // 1. Header shows background sync badge
-      // 2. Sibling row stays mounted in the DOM (same node reference!) and its Approve & Apply button remains enabled
       await waitFor(() => {
         expect(screen.getByText(/Syncing 1 in background/i)).toBeInTheDocument();
         expect(screen.getByText(/Syncing to WordPress/i)).toBeInTheDocument();
@@ -217,7 +311,6 @@ describe("ProductHarvesterPage", () => {
       expect(screen.getByText("Bootstrap Farmer 1010 Microgreen Kit | Green")).toBe(siblingTitle);
       expect(screen.getByRole("button", { name: /Approve & Apply/i })).not.toBeDisabled();
 
-      // Complete background upload
       resolveUpload({
         proposal_id: "prop-istock-uploaded",
         created_date: "2026-12-31",
@@ -259,7 +352,6 @@ describe("ProductHarvesterPage", () => {
         expect(screen.getByRole("button", { name: /Rollback/i })).toBeInTheDocument();
       });
 
-      // Confirm table backlog was NEVER reloaded and sibling DOM element was never remounted
       expect(harvesterApi.getHarvesterBacklog).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Bootstrap Farmer 1010 Microgreen Kit | Green")).toBe(siblingTitle);
     } finally {
