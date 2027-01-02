@@ -650,6 +650,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
               <strong>{m.supplier_sku}</strong> | Cost: ${Number(m.supplier_price || 0).toFixed(2)} |
               Retail: ${Number(m.current_retail_price || 0).toFixed(2)} (suggested $
               {Number(m.suggested_retail_price || 0).toFixed(2)})
+              {m.pricing_basis ? ` [${m.pricing_basis}]` : ""}
             </Typography>
           ))}
         </Stack>
