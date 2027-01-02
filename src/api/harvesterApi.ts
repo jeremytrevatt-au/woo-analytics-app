@@ -1,6 +1,12 @@
 import { fetchJson } from "./httpClient";
 
-export type HarvesterScope = "active_primary" | "oos_primary" | "gallery" | "all";
+export type HarvesterScope =
+  | "active_primary"
+  | "oos_primary"
+  | "gallery"
+  | "all"
+  | "all_published_primary"
+  | "all_published_images";
 export type HarvesterProposalStatus = "draft" | "approved" | "applied" | "rejected" | "rolled_back";
 
 export interface HarvesterSourceInfo {
@@ -35,6 +41,7 @@ export interface HarvesterCandidateImage {
   is_variant_match?: boolean;
   source_product_title?: string;
   source_product_url?: string;
+  staged_attachment_id?: number;
 }
 
 export interface HarvesterProposal {
@@ -305,6 +312,49 @@ export function uploadAndApplyHarvesterImage(payload: {
   });
 }
 
+export interface AiOptimizeHarvesterImagePayload {
+  entity_type: "product" | "product_variation";
+  entity_id: number;
+  parent_id: number;
+  role: "primary" | "gallery";
+  sku: string;
+  entity_title: string;
+  categories?: string[];
+  current_attachment_id: number;
+  current_image_url: string;
+  current_width: number;
+  current_height: number;
+  source_image_url?: string;
+  target_size?: number;
+  fill_ratio?: number;
+  custom_prompt?: string;
+  alt_text?: string;
+  auto_apply?: boolean;
+}
+
+export function aiOptimizeHarvesterImage(
+  payload: AiOptimizeHarvesterImagePayload
+): Promise<HarvesterProposal> {
+  return fetchJson<HarvesterProposal>("/api/v1/harvester/ai-optimize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function aiOptimizeHarvesterImagesBatch(
+  items: AiOptimizeHarvesterImagePayload[]
+): Promise<{
+  processed_count: number;
+  error_count: number;
+  proposals: HarvesterProposal[];
+  errors: Array<{ entity_type: string; entity_id: number; role: string; error: string }>;
+}> {
+  return fetchJson("/api/v1/harvester/ai-optimize-batch", {
+    method: "POST",
+    body: JSON.stringify({ items }),
+  });
+}
+
 export function refreshHarvesterFeeds(feedIds?: number[]): Promise<{
   queued: boolean;
   feed_ids: number[];
@@ -347,6 +397,7 @@ export interface SeedPricingConfig {
   auto_sku_mapping_min_confidence?: number;
   auto_apply_new_products?: boolean;
   use_vertex_ai_copy?: boolean;
+  auto_optimize_new_product_images?: boolean;
   send_digest_notifications?: boolean;
   notification_recipient?: string;
   updated_at?: string;
@@ -577,6 +628,24 @@ export function generateSeedProposalSeo(proposalId: string): Promise<SeedProposa
     `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/generate-seo`,
     {
       method: "POST",
+    }
+  );
+}
+
+export function optimizeSeedProposalImage(
+  proposalId: string,
+  payload?: {
+    target_size?: number;
+    fill_ratio?: number;
+    custom_prompt?: string;
+    include_gallery?: boolean;
+  }
+): Promise<SeedProposalItem> {
+  return fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/optimize-image`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload ?? {}),
     }
   );
 }

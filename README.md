@@ -1122,6 +1122,14 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
 
+## 2027-01-02 04:15 UTC — Vertex AI Product Image Studio UI (individual & batch white background + zoom)
+
+1. TODOs completed since the previous main push:
+   1. Updated `/product-harvester` (`ProductHarvesterPage.tsx`, `harvesterApi.ts`) with full-catalogue scopes (`All Published Primary Images` and `All Published Primary + Gallery Images` including `>=500px` products), post ID search & WP Edit deep links, client-side pagination (`25/50/100/250`), universal row checkboxes, per-row **AI White BG + Zoom**, batch **Stage AI White BG + Zoom (N)** / **AI Optimise & Apply Immediately (N)** streaming concurrently in the background without page reloads, and **AI Studio Settings** (target square resolution `800–1500px`, subject zoom `%`, candidate vs current source toggle, auto-apply toggle, and custom prompt instructions).
+   2. Updated **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`) with per-proposal **AI White BG + Zoom** on `new_product` proposals and the **Auto-optimise new product supplier images with Vertex AI** switch in **Sync Preferences & Pricing**.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
 ## 2027-01-02 03:25 UTC — Seed & Supplier Sync UI, Default SKU Prefix, Notification Bell & Editable Sync Preferences
 
 1. TODOs completed since the previous main push:
@@ -1131,5 +1139,13 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
       - Added top-level tabs on `/product-harvester` for **Seed & Supplier Sync** and **GMC Image Replacements (<500px)**.
       - Added KPI summary cards, active sync-policy summary chips (`Stock/Backorders`, `Price Updates`, `New Pack Sizes`, `SKU Mappings`, `New Products` showing `Auto-Apply` vs `Manual Approval`), `Harvest Suppliers`, `Run Daily Sync Now`, `Send Digest Email`, bulk `Approve & Apply Selected`, proposal type/status/search filters, and detailed proposal review/edit drawer (SKU, title, shipping class, pack variations with weight/dimensions/WSVI group, supplier image preview, Vertex AI short & full HTML descriptions, and Rank Math SEO fields).
       - Added **Sync Preferences & Pricing** configuration modal (`GET/PUT /api/v1/harvester/seed/pricing-config`) allowing operators to toggle automatic vs manual application per update type (`availability`, `price_update` on existing mapped products, `new_variation`, `sku_mapping` + minimum confidence threshold, `new_product`), toggle Vertex AI copy generation and email digests, set a notification email override and default shipping class, and tune Ausallium/Seedmart repack tier multipliers.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
+## 2027-01-02 04:15 UTC — Vertex AI Product Image Studio UI (individual & batch white background + zoom)
+
+1. TODOs completed since the previous main push:
+   1. Updated `/product-harvester` (`ProductHarvesterPage.tsx`, `harvesterApi.ts`) with full-catalogue scopes (`All Published Primary Images` and `All Published Primary + Gallery Images` including `>=500px` products), post ID search & WP Edit deep links, client-side pagination (`25/50/100/250`), universal row checkboxes, per-row **AI White BG + Zoom**, batch **Stage AI White BG + Zoom (N)** / **AI Optimise & Apply Immediately (N)** streaming concurrently in the background without page reloads, and **AI Studio Settings** (target square resolution `800–1500px`, subject zoom `%`, candidate vs current source toggle, auto-apply toggle, and custom prompt instructions).
+   2. Updated **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`) with per-proposal **AI White BG + Zoom** on `new_product` proposals and the **Auto-optimise new product supplier images with Vertex AI** switch in **Sync Preferences & Pricing**.
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.

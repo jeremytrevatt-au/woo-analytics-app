@@ -13,6 +13,8 @@ vi.mock("../api/harvesterApi", () => ({
   updateHarvesterProposal: vi.fn(),
   rollbackHarvesterProposal: vi.fn(),
   uploadAndApplyHarvesterImage: vi.fn(),
+  aiOptimizeHarvesterImage: vi.fn(),
+  aiOptimizeHarvesterImagesBatch: vi.fn(),
   refreshHarvesterFeeds: vi.fn(),
   searchHarvesterSources: vi.fn(),
   createHarvesterProposalFromUrl: vi.fn(),
@@ -25,6 +27,7 @@ vi.mock("../api/harvesterApi", () => ({
   bulkApplySeedHarvesterProposals: vi.fn(),
   updateSeedPricingConfig: vi.fn(),
   generateSeedProposalSeo: vi.fn(),
+  optimizeSeedProposalImage: vi.fn(),
   notifyHarvesterBellRefresh: vi.fn(),
 }));
 
@@ -357,5 +360,66 @@ describe("ProductHarvesterPage", () => {
     } finally {
       globalThis.Image = OriginalImage;
     }
+  });
+
+  it("optimises an image via Vertex AI Studio in the background without unmounting rows", async () => {
+    vi.mocked(harvesterApi.aiOptimizeHarvesterImage).mockResolvedValue({
+      proposal_id: "prop-vertex-1",
+      created_date: "2027-01-02",
+      created_at: "2027-01-02T04:00:00Z",
+      updated_at: "2027-01-02T04:00:00Z",
+      proposal_type: "primary_image",
+      entity_type: "product",
+      entity_id: 99100,
+      parent_id: 0,
+      role: "primary",
+      sku: "SEED-BROC-250",
+      entity_title: "Broccoli Microgreen Seeds | 250g",
+      current_attachment_id: 55100,
+      current_image_url: "https://naturalyield.com.au/wp-content/uploads/2023/06/iStock-1309650150-300x200.jpg",
+      current_width: 300,
+      current_height: 200,
+      source_key: "vertex_ai",
+      external_product_id: "",
+      source_product_title: "Vertex AI Studio (White BG + Zoom)",
+      source_product_url: "https://naturalyield.com.au/wp-content/uploads/2023/06/iStock-1309650150-300x200.jpg",
+      match_confidence: 1.0,
+      match_rationale: "Vertex AI gemini-2.5-flash-image • Pure #FFFFFF studio background • 88% subject zoom (1000×1000px)",
+      selected_image_url: "https://naturalyield.com.au/wp-content/uploads/2027/01/seed-broc-250-studio-white.webp",
+      selected_width: 1000,
+      selected_height: 1000,
+      selected_alt_text: "Broccoli Microgreens",
+      candidate_images: [
+        {
+          url: "https://naturalyield.com.au/wp-content/uploads/2027/01/seed-broc-250-studio-white.webp",
+          width: 1000,
+          height: 1000,
+          label: "Vertex AI 1000×1000",
+          staged_attachment_id: 99555,
+        },
+      ],
+      status: "draft",
+    });
+
+    render(<ProductHarvesterPage />);
+    await screen.findByText("Product Harvester");
+    fireEvent.click(screen.getByRole("tab", { name: /GMC Image Replacements/i }));
+
+    await screen.findByText("Broccoli Microgreen Seeds | 250g");
+    const aiButtons = screen.getAllByRole("button", { name: "AI White BG + Zoom" });
+    // First button is the toolbar button (disabled when 0 selected), row buttons follow
+    fireEvent.click(aiButtons[aiButtons.length - 1]);
+
+    await waitFor(() => {
+      expect(harvesterApi.aiOptimizeHarvesterImage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          entity_id: 99100,
+          target_size: 1000,
+          auto_apply: false,
+        })
+      );
+      expect(screen.getByText(/Vertex AI Studio \(White BG \+ Zoom\)/i)).toBeInTheDocument();
+      expect(screen.getAllByText(/1000×1000px/).length).toBeGreaterThan(0);
+    });
   });
 });

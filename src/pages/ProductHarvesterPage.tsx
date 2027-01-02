@@ -8,9 +8,14 @@ import {
   Checkbox,
   Chip,
   CircularProgress,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
   Divider,
   Drawer,
   FormControl,
+  FormControlLabel,
   Grid,
   InputLabel,
   LinearProgress,
@@ -20,6 +25,7 @@ import {
   Select,
   Snackbar,
   Stack,
+  Switch,
   Tab,
   Tabs,
   Table,
@@ -27,12 +33,14 @@ import {
   TableCell,
   TableContainer,
   TableHead,
+  TablePagination,
   TableRow,
   TextField,
   Tooltip,
   Typography,
 } from "@mui/material";
 import {
+  aiOptimizeHarvesterImage,
   applyHarvesterProposal,
   autoMatchHarvesterProposals,
   bulkApplyHarvesterProposals,
@@ -64,6 +72,7 @@ const SOURCE_LABELS: Record<string, string> = {
   ladbrooke: "Ladbrooke",
   quality_products: "Quality Products",
   istock: "iStock Licensed",
+  vertex_ai: "Vertex AI Studio",
   urban_greens: "Urban Greens",
   aquatree: "Aquatree",
   manual: "Manual / Seeds",
@@ -79,7 +88,7 @@ const STATUS_COLORS: Record<string, "default" | "primary" | "success" | "warning
 
 const MIN_REQUIRED_DIMENSION = 500;
 const MAX_UPLOAD_DIMENSION = 1800;
-const MAX_CONCURRENT_BACKGROUND_SYNCS = 2;
+const MAX_CONCURRENT_BACKGROUND_SYNCS = 3;
 
 interface PreparedUploadImage {
   dataUrl: string;
@@ -176,12 +185,27 @@ async function prepareImageForUpload(file: File): Promise<PreparedUploadImage> {
 
 export default function ProductHarvesterPage() {
   const initialParams = useMemo(() => {
-    if (typeof window === "undefined") return { tab: "seeds" as const, type: "" };
+    if (typeof window === "undefined") {
+      return { tab: "seeds" as const, type: "", scope: "active_primary" as HarvesterScope, search: "" };
+    }
     const sp = new URLSearchParams(window.location.search);
     const t = sp.get("tab");
+    const rawScope = sp.get("scope") || "active_primary";
+    const validScopes: HarvesterScope[] = [
+      "active_primary",
+      "oos_primary",
+      "gallery",
+      "all",
+      "all_published_primary",
+      "all_published_images",
+    ];
     return {
       tab: t === "images" ? ("images" as const) : ("seeds" as const),
       type: sp.get("type") || "",
+      scope: validScopes.includes(rawScope as HarvesterScope)
+        ? (rawScope as HarvesterScope)
+        : ("active_primary" as HarvesterScope),
+      search: sp.get("search") || "",
     };
   }, []);
 
@@ -195,12 +219,22 @@ export default function ProductHarvesterPage() {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [rowSyncMap, setRowSyncMap] = useState<Record<string, RowSyncStatus>>({});
 
-  const [scope, setScope] = useState<HarvesterScope>("active_primary");
+  const [scope, setScope] = useState<HarvesterScope>(initialParams.scope);
   const [sourceFilter, setSourceFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(initialParams.search);
+  const [page, setPage] = useState(0);
+  const [rowsPerPage, setRowsPerPage] = useState(50);
 
-  const [selectedProposalIds, setSelectedProposalIds] = useState<Record<string, boolean>>({});
+  const [selectedRowKeys, setSelectedRowKeys] = useState<Record<string, boolean>>({});
+
+  // Vertex AI Studio Settings Modal State
+  const [aiDialogOpen, setAiDialogOpen] = useState(false);
+  const [aiTargetSize, setAiTargetSize] = useState<number>(1000);
+  const [aiFillPercent, setAiFillPercent] = useState<number>(88);
+  const [aiPreferCandidate, setAiPreferCandidate] = useState<boolean>(true);
+  const [aiAutoApply, setAiAutoApply] = useState<boolean>(false);
+  const [aiCustomPrompt, setAiCustomPrompt] = useState<string>("");
 
   // Candidate Search / URL Drawer state
   const [drawerItem, setDrawerItem] = useState<HarvesterBacklogItem | null>(null);
@@ -276,6 +310,10 @@ export default function ProductHarvesterPage() {
   }, [scope, sourceFilter, statusFilter, search]);
 
   useEffect(() => {
+    setPage(0);
+  }, [scope, sourceFilter, statusFilter, search]);
+
+  useEffect(() => {
     void loadAll();
   }, [loadAll]);
 
@@ -285,10 +323,10 @@ export default function ProductHarvesterPage() {
         prev.map((it) => (getRowKey(it) === rowKey ? { ...it, proposal: updatedProposal } : it))
       );
       if (updatedProposal.status !== "draft" && updatedProposal.status !== "approved") {
-        setSelectedProposalIds((prev) => {
-          if (!prev[updatedProposal.proposal_id]) return prev;
+        setSelectedRowKeys((prev) => {
+          if (!prev[rowKey]) return prev;
           const next = { ...prev };
-          delete next[updatedProposal.proposal_id];
+          delete next[rowKey];
           return next;
         });
       }
@@ -313,20 +351,53 @@ export default function ProductHarvesterPage() {
     [rowSyncMap]
   );
 
+  const selectableItems = useMemo(
+    () => items.filter((it) => !rowSyncMap[getRowKey(it)]?.syncing),
+    [items, rowSyncMap]
+  );
+
+  const selectedItems = useMemo(
+    () => selectableItems.filter((it) => Boolean(selectedRowKeys[getRowKey(it)])),
+    [selectableItems, selectedRowKeys]
+  );
+
   const actionableProposals = useMemo(
     () =>
-      items
-        .filter((it) => !rowSyncMap[getRowKey(it)]?.syncing)
+      selectableItems
         .map((it) => it.proposal)
         .filter((p): p is NonNullable<typeof p> =>
           Boolean(p && (p.status === "draft" || p.status === "approved"))
         ),
-    [items, rowSyncMap]
+    [selectableItems]
   );
 
   const checkedIds = useMemo(
-    () => actionableProposals.map((p) => p.proposal_id).filter((id) => selectedProposalIds[id]),
-    [actionableProposals, selectedProposalIds]
+    () =>
+      selectedItems
+        .map((it) => it.proposal)
+        .filter((p): p is NonNullable<typeof p> =>
+          Boolean(p && (p.status === "draft" || p.status === "approved"))
+        )
+        .map((p) => p.proposal_id),
+    [selectedItems]
+  );
+
+  const pagedItems = useMemo(
+    () => items.slice(page * rowsPerPage, page * rowsPerPage + rowsPerPage),
+    [items, page, rowsPerPage]
+  );
+
+  const pagedSelectableKeys = useMemo(
+    () =>
+      pagedItems
+        .filter((it) => !rowSyncMap[getRowKey(it)]?.syncing)
+        .map((it) => getRowKey(it)),
+    [pagedItems, rowSyncMap]
+  );
+
+  const pagedCheckedCount = useMemo(
+    () => pagedSelectableKeys.filter((rk) => Boolean(selectedRowKeys[rk])).length,
+    [pagedSelectableKeys, selectedRowKeys]
   );
 
   const handleSyncSource = async (sourceKey: string, label: string) => {
@@ -458,13 +529,179 @@ export default function ProductHarvesterPage() {
     });
   };
 
+  const resolveAiSourceUrl = useCallback(
+    (item: HarvesterBacklogItem): string => {
+      if (
+        aiPreferCandidate &&
+        item.proposal &&
+        (item.proposal.status === "draft" || item.proposal.status === "approved") &&
+        item.proposal.selected_image_url
+      ) {
+        return item.proposal.selected_image_url;
+      }
+      return item.current_image_url;
+    },
+    [aiPreferCandidate]
+  );
+
+  const handleAiOptimizeSingle = useCallback(
+    (item: HarvesterBacklogItem, overrideAutoApply?: boolean) => {
+      const rowKey = getRowKey(item);
+      const effectiveAutoApply = overrideAutoApply ?? aiAutoApply;
+      const srcUrl = resolveAiSourceUrl(item);
+      setRowStatus(rowKey, {
+        syncing: true,
+        label: effectiveAutoApply
+          ? "Vertex AI White BG + Zoom & Applying..."
+          : "Vertex AI White BG + Zoom...",
+        previewUrl: srcUrl,
+        dimensionsLabel: `Target ${aiTargetSize}×${aiTargetSize}px`,
+      });
+
+      enqueueBackgroundTask(async () => {
+        try {
+          const created = await aiOptimizeHarvesterImage({
+            entity_type: item.entity_type,
+            entity_id: item.entity_id,
+            parent_id: item.parent_id,
+            role: item.role,
+            sku: item.sku,
+            entity_title: item.title,
+            categories: item.categories,
+            current_attachment_id: item.current_attachment_id,
+            current_image_url: item.current_image_url,
+            current_width: item.current_width,
+            current_height: item.current_height,
+            source_image_url: srcUrl,
+            target_size: aiTargetSize,
+            fill_ratio: Math.min(0.95, Math.max(0.65, aiFillPercent / 100)),
+            custom_prompt: aiCustomPrompt.trim(),
+            alt_text: item.current_alt || item.title,
+            auto_apply: effectiveAutoApply,
+          });
+          updateRowProposalInPlace(rowKey, created);
+          setRowStatus(rowKey, null);
+          setToast({
+            severity: "success",
+            message: effectiveAutoApply
+              ? `Vertex AI optimised & applied ${created.applied_width || aiTargetSize}×${created.applied_height || aiTargetSize}px white-background image to "${item.title}".`
+              : `Staged ${created.selected_width}×${created.selected_height}px Vertex AI white-background preview for "${item.title}".`,
+          });
+          void refreshOverviewSilent();
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Vertex AI image optimisation failed.";
+          setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+          setToast({ severity: "error", message: `${item.title}: ${msg}` });
+        }
+      });
+    },
+    [
+      aiAutoApply,
+      aiCustomPrompt,
+      aiFillPercent,
+      aiTargetSize,
+      enqueueBackgroundTask,
+      refreshOverviewSilent,
+      resolveAiSourceUrl,
+      setRowStatus,
+      updateRowProposalInPlace,
+    ]
+  );
+
+  const handleBatchAiOptimize = useCallback(
+    (targets: HarvesterBacklogItem[], overrideAutoApply?: boolean) => {
+      if (targets.length === 0) return;
+      const effectiveAutoApply = overrideAutoApply ?? aiAutoApply;
+      setSelectedRowKeys({});
+      setAiDialogOpen(false);
+
+      let completed = 0;
+      let failed = 0;
+      const total = targets.length;
+
+      for (const target of targets) {
+        const rk = getRowKey(target);
+        const srcUrl = resolveAiSourceUrl(target);
+        setRowStatus(rk, {
+          syncing: true,
+          label: "Queued for Vertex AI Studio...",
+          previewUrl: srcUrl,
+          dimensionsLabel: `Target ${aiTargetSize}×${aiTargetSize}px`,
+        });
+
+        enqueueBackgroundTask(async () => {
+          setRowStatus(rk, {
+            syncing: true,
+            label: effectiveAutoApply
+              ? "Vertex AI White BG + Zoom & Applying..."
+              : "Vertex AI White BG + Zoom...",
+            previewUrl: srcUrl,
+            dimensionsLabel: `Target ${aiTargetSize}×${aiTargetSize}px`,
+          });
+          try {
+            const created = await aiOptimizeHarvesterImage({
+              entity_type: target.entity_type,
+              entity_id: target.entity_id,
+              parent_id: target.parent_id,
+              role: target.role,
+              sku: target.sku,
+              entity_title: target.title,
+              categories: target.categories,
+              current_attachment_id: target.current_attachment_id,
+              current_image_url: target.current_image_url,
+              current_width: target.current_width,
+              current_height: target.current_height,
+              source_image_url: srcUrl,
+              target_size: aiTargetSize,
+              fill_ratio: Math.min(0.95, Math.max(0.65, aiFillPercent / 100)),
+              custom_prompt: aiCustomPrompt.trim(),
+              alt_text: target.current_alt || target.title,
+              auto_apply: effectiveAutoApply,
+            });
+            updateRowProposalInPlace(rk, created);
+            setRowStatus(rk, null);
+            completed += 1;
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : "Vertex AI optimisation failed.";
+            setRowStatus(rk, { syncing: false, label: "", error: msg });
+            failed += 1;
+          } finally {
+            if (completed + failed === total) {
+              setToast({
+                severity: failed > 0 ? "warning" : "success",
+                message:
+                  failed > 0
+                    ? `Vertex AI batch finished: ${completed} optimised, ${failed} failed.`
+                    : effectiveAutoApply
+                      ? `Vertex AI optimised & applied all ${completed} product image(s) to WordPress.`
+                      : `Vertex AI staged ${completed} white-background zoomed preview(s) — review & click Apply!`,
+              });
+              void refreshOverviewSilent();
+            }
+          }
+        });
+      }
+    },
+    [
+      aiAutoApply,
+      aiCustomPrompt,
+      aiFillPercent,
+      aiTargetSize,
+      enqueueBackgroundTask,
+      refreshOverviewSilent,
+      resolveAiSourceUrl,
+      setRowStatus,
+      updateRowProposalInPlace,
+    ]
+  );
+
   const handleBulkApply = async () => {
     const ids = checkedIds.length > 0 ? checkedIds : actionableProposals.map((p) => p.proposal_id);
     if (ids.length === 0) return;
 
     const idSet = new Set(ids);
     const targetRows = items.filter((it) => it.proposal && idSet.has(it.proposal.proposal_id));
-    setSelectedProposalIds({});
+    setSelectedRowKeys({});
 
     for (const row of targetRows) {
       const prop = row.proposal;
@@ -845,7 +1082,7 @@ export default function ProductHarvesterPage() {
           </Typography>
         </Box>
         {activeTab === "images" && (
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap">
+          <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" sx={{ gap: 1 }}>
             {activeBackgroundCount > 0 && (
               <Chip
                 color="info"
@@ -854,8 +1091,26 @@ export default function ProductHarvesterPage() {
                 sx={{ fontWeight: 600 }}
               />
             )}
+            <Button
+              variant="contained"
+              color="secondary"
+              disabled={Boolean(busyMessage) || selectedItems.length === 0}
+              onClick={() => handleBatchAiOptimize(selectedItems)}
+            >
+              {selectedItems.length > 0
+                ? `AI White BG + Zoom (${selectedItems.length})`
+                : "AI White BG + Zoom"}
+            </Button>
+            <Button
+              variant="outlined"
+              color="secondary"
+              disabled={Boolean(busyMessage)}
+              onClick={() => setAiDialogOpen(true)}
+            >
+              AI Studio Settings
+            </Button>
             <Button variant="contained" onClick={() => void handleAutoMatch()} disabled={Boolean(busyMessage)}>
-              Auto-Match Visible Queue
+              Auto-Match Suppliers
             </Button>
             <Button
               variant="contained"
@@ -884,7 +1139,7 @@ export default function ProductHarvesterPage() {
           <Tab value="seeds" label="Seed & Supplier Sync" />
           <Tab
             value="images"
-            label={`GMC Image Replacements (${overview?.summary?.primary_active_under_min ?? "≥500px"})`}
+            label={`GMC Image Replacements & AI Studio (${overview?.summary?.primary_active_under_min ?? "≥500px"})`}
           />
         </Tabs>
       </Paper>
@@ -1074,7 +1329,7 @@ export default function ProductHarvesterPage() {
       {/* Filters */}
       <Paper variant="outlined" sx={{ p: 2 }}>
         <Grid container spacing={2} alignItems="center">
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 3.5 }}>
             <FormControl fullWidth size="small">
               <InputLabel>Image Scope</InputLabel>
               <Select
@@ -1082,14 +1337,16 @@ export default function ProductHarvesterPage() {
                 value={scope}
                 onChange={(e) => setScope(e.target.value as HarvesterScope)}
               >
-                <MenuItem value="active_primary">In-Stock / Backorder Primary (&lt;500px)</MenuItem>
+                <MenuItem value="active_primary">In-Stock / Backorder Primary (&lt;500px GMC)</MenuItem>
+                <MenuItem value="all_published_primary">All Published Primary Images (incl. &ge;500px)</MenuItem>
+                <MenuItem value="all_published_images">All Published Primary + Gallery Images (incl. &ge;500px)</MenuItem>
                 <MenuItem value="oos_primary">Out-of-Stock Primary (&lt;500px)</MenuItem>
                 <MenuItem value="gallery">Gallery Images (&lt;500px)</MenuItem>
                 <MenuItem value="all">All &lt;500&times;500px Usages</MenuItem>
               </Select>
             </FormControl>
           </Grid>
-          <Grid size={{ xs: 12, sm: 6, md: 3 }}>
+          <Grid size={{ xs: 12, sm: 6, md: 2.5 }}>
             <FormControl fullWidth size="small">
               <InputLabel>Source / Supplier</InputLabel>
               <Select
@@ -1098,11 +1355,15 @@ export default function ProductHarvesterPage() {
                 onChange={(e) => setSourceFilter(e.target.value)}
               >
                 <MenuItem value="">All Sources</MenuItem>
+                <MenuItem value="ausallium">Ausallium (SD-AL)</MenuItem>
+                <MenuItem value="happy_valley_seeds">Happy Valley Seeds (SD-HV)</MenuItem>
+                <MenuItem value="seedmart">Seedmart (SD-SM)</MenuItem>
                 <MenuItem value="bootstrap_farmer">Bootstrap Farmer</MenuItem>
                 <MenuItem value="greenstalk">GreenStalk</MenuItem>
                 <MenuItem value="ladbrooke">Ladbrooke</MenuItem>
                 <MenuItem value="quality_products">Quality Products (Burgon &amp; Ball / Sophie Conran)</MenuItem>
                 <MenuItem value="istock">iStock Licensed Library</MenuItem>
+                <MenuItem value="vertex_ai">Vertex AI Studio</MenuItem>
                 <MenuItem value="urban_greens">Urban Greens</MenuItem>
                 <MenuItem value="manual">Manual / Other Seeds</MenuItem>
               </Select>
@@ -1117,7 +1378,7 @@ export default function ProductHarvesterPage() {
                 onChange={(e) => setStatusFilter(e.target.value)}
               >
                 <MenuItem value="">All Statuses</MenuItem>
-                <MenuItem value="unmatched">Unmatched</MenuItem>
+                <MenuItem value="unmatched">Unmatched / No Proposal</MenuItem>
                 <MenuItem value="draft">Draft Proposed</MenuItem>
                 <MenuItem value="approved">Approved</MenuItem>
                 <MenuItem value="applied">Applied</MenuItem>
@@ -1129,12 +1390,64 @@ export default function ProductHarvesterPage() {
             <TextField
               fullWidth
               size="small"
-              label="Search Product, SKU, or iStock ID"
+              label="Search Post ID (e.g. 135024), Product, SKU, or iStock ID"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </Grid>
         </Grid>
+        {selectedItems.length > 0 && (
+          <Stack
+            direction={{ xs: "column", sm: "row" }}
+            justifyContent="space-between"
+            alignItems={{ xs: "flex-start", sm: "center" }}
+            spacing={1}
+            sx={{ mt: 1.5, pt: 1.5, borderTop: "1px solid", borderColor: "divider" }}
+          >
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+              <Chip
+                size="small"
+                color="secondary"
+                label={`${selectedItems.length} image(s) selected`}
+              />
+              {selectedItems.length < selectableItems.length && selectableItems.length <= 200 && (
+                <Button
+                  size="small"
+                  onClick={() => {
+                    const next: Record<string, boolean> = {};
+                    selectableItems.forEach((it) => {
+                      next[getRowKey(it)] = true;
+                    });
+                    setSelectedRowKeys(next);
+                  }}
+                >
+                  Select all {selectableItems.length} filtered rows
+                </Button>
+              )}
+              <Button size="small" color="inherit" onClick={() => setSelectedRowKeys({})}>
+                Clear selection
+              </Button>
+            </Stack>
+            <Stack direction="row" spacing={1}>
+              <Button
+                size="small"
+                variant="contained"
+                color="secondary"
+                onClick={() => handleBatchAiOptimize(selectedItems, false)}
+              >
+                Stage AI White BG + Zoom ({selectedItems.length})
+              </Button>
+              <Button
+                size="small"
+                variant="outlined"
+                color="secondary"
+                onClick={() => handleBatchAiOptimize(selectedItems, true)}
+              >
+                AI Optimise &amp; Apply Immediately ({selectedItems.length})
+              </Button>
+            </Stack>
+          </Stack>
+        )}
       </Paper>
 
       {/* Side-by-Side Comparison Table */}
@@ -1148,24 +1461,31 @@ export default function ProductHarvesterPage() {
               <TableCell padding="checkbox">
                 <Checkbox
                   size="small"
-                  indeterminate={checkedIds.length > 0 && checkedIds.length < actionableProposals.length}
-                  checked={actionableProposals.length > 0 && checkedIds.length === actionableProposals.length}
+                  indeterminate={
+                    pagedCheckedCount > 0 && pagedCheckedCount < pagedSelectableKeys.length
+                  }
+                  checked={
+                    pagedSelectableKeys.length > 0 &&
+                    pagedCheckedCount === pagedSelectableKeys.length
+                  }
                   onChange={(e) => {
-                    if (e.target.checked) {
-                      const next: Record<string, boolean> = {};
-                      actionableProposals.forEach((p) => {
-                        next[p.proposal_id] = true;
+                    setSelectedRowKeys((prev) => {
+                      const next = { ...prev };
+                      pagedSelectableKeys.forEach((rk) => {
+                        if (e.target.checked) {
+                          next[rk] = true;
+                        } else {
+                          delete next[rk];
+                        }
                       });
-                      setSelectedProposalIds(next);
-                    } else {
-                      setSelectedProposalIds({});
-                    }
+                      return next;
+                    });
                   }}
                 />
               </TableCell>
               <TableCell sx={{ width: "36%" }}>Current WooCommerce Product &amp; Image</TableCell>
-              <TableCell sx={{ width: "42%" }}>Proposed High-Res Candidate (&ge;500&times;500px)</TableCell>
-              <TableCell align="right" sx={{ width: "22%" }}>
+              <TableCell sx={{ width: "40%" }}>Proposed Studio / High-Res Candidate (&ge;500&times;500px)</TableCell>
+              <TableCell align="right" sx={{ width: "24%" }}>
                 Actions
               </TableCell>
             </TableRow>
@@ -1186,15 +1506,13 @@ export default function ProductHarvesterPage() {
                 </TableCell>
               </TableRow>
             ) : (
-              items.map((item) => {
+              pagedItems.map((item) => {
                 const prop = item.proposal;
                 const rowKey = getRowKey(item);
                 const rowSync = rowSyncMap[rowKey];
                 const isRowSyncing = Boolean(rowSync?.syncing);
                 const isApplied = prop?.status === "applied";
-                const canCheck = Boolean(
-                  !isRowSyncing && prop && (prop.status === "draft" || prop.status === "approved")
-                );
+                const wpEditPostId = item.parent_id > 0 ? item.parent_id : item.entity_id;
 
                 return (
                   <TableRow
@@ -1207,15 +1525,20 @@ export default function ProductHarvesterPage() {
                     }}
                   >
                     <TableCell padding="checkbox">
-                      {canCheck && prop && (
+                      {!isRowSyncing && (
                         <Checkbox
                           size="small"
-                          checked={Boolean(selectedProposalIds[prop.proposal_id])}
+                          checked={Boolean(selectedRowKeys[rowKey])}
                           onChange={(e) =>
-                            setSelectedProposalIds((prev) => ({
-                              ...prev,
-                              [prop.proposal_id]: e.target.checked,
-                            }))
+                            setSelectedRowKeys((prev) => {
+                              const next = { ...prev };
+                              if (e.target.checked) {
+                                next[rowKey] = true;
+                              } else {
+                                delete next[rowKey];
+                              }
+                              return next;
+                            })
                           }
                         />
                       )}
@@ -1254,7 +1577,14 @@ export default function ProductHarvesterPage() {
                           <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ mt: 0.5, gap: 0.5 }}>
                             <Chip
                               size="small"
-                              color={isApplied ? "default" : "error"}
+                              color={
+                                isApplied
+                                  ? "default"
+                                  : item.under_min_dimensions
+                                    ? "error"
+                                    : "success"
+                              }
+                              variant={item.under_min_dimensions || isApplied ? "filled" : "outlined"}
                               label={
                                 isApplied
                                   ? `Was ${item.current_width}×${item.current_height}px`
@@ -1270,7 +1600,14 @@ export default function ProductHarvesterPage() {
                             <Chip size="small" label={item.role} />
                           </Stack>
                           <Typography variant="caption" color="text.secondary" display="block" sx={{ mt: 0.5 }}>
-                            Att #{item.current_attachment_id} &bull; {item.current_file}
+                            Post #{wpEditPostId} &bull; Att #{item.current_attachment_id} &bull; {item.current_file}{" "}
+                            <Link
+                              href={`https://naturalyield.com.au/wp-admin/post.php?post=${wpEditPostId}&action=edit`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              (WP Edit &#8599;)
+                            </Link>
                           </Typography>
                           {item.istock_url && (
                             <Button
@@ -1507,6 +1844,19 @@ export default function ProductHarvesterPage() {
                             Rollback
                           </Button>
                         )}
+                        <Tooltip title="Use Vertex AI (gemini-2.5-flash-image) to isolate the product onto a pure #FFFFFF white background and zoom in">
+                          <span>
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              color="secondary"
+                              disabled={isRowSyncing || Boolean(busyMessage)}
+                              onClick={() => handleAiOptimizeSingle(item)}
+                            >
+                              AI White BG + Zoom
+                            </Button>
+                          </span>
+                        </Tooltip>
                         <Stack direction="row" spacing={0.75}>
                           <Button
                             size="small"
@@ -1545,7 +1895,125 @@ export default function ProductHarvesterPage() {
             )}
           </TableBody>
         </Table>
+        {items.length > 0 && (
+          <TablePagination
+            component="div"
+            count={items.length}
+            page={page}
+            onPageChange={(_, nextPage) => setPage(nextPage)}
+            rowsPerPage={rowsPerPage}
+            onRowsPerPageChange={(e) => {
+              setRowsPerPage(parseInt(e.target.value, 10) || 50);
+              setPage(0);
+            }}
+            rowsPerPageOptions={[25, 50, 100, 250]}
+          />
+        )}
       </TableContainer>
+
+      {/* Vertex AI Studio Configuration Dialog */}
+      <Dialog open={aiDialogOpen} onClose={() => setAiDialogOpen(false)} maxWidth="sm" fullWidth>
+        <DialogTitle>Vertex AI Product Image Studio Settings</DialogTitle>
+        <DialogContent dividers>
+          <Stack spacing={2.5} sx={{ mt: 0.5 }}>
+            <Typography variant="body2" color="text.secondary">
+              Uses Google Cloud Vertex AI (<code>gemini-2.5-flash-image</code>) plus deterministic
+              subject bounding-box framing to remove marble/textured backgrounds, isolate the
+              product on pure solid white (<code>#FFFFFF</code>), and maximise subject zoom while
+              guaranteeing &ge;500&times;500px Google Merchant Centre compliance.
+            </Typography>
+            <Grid container spacing={2}>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Output Square Resolution</InputLabel>
+                  <Select
+                    label="Output Square Resolution"
+                    value={aiTargetSize}
+                    onChange={(e) => setAiTargetSize(Number(e.target.value) || 1000)}
+                  >
+                    <MenuItem value={800}>800 &times; 800 px</MenuItem>
+                    <MenuItem value={1000}>1000 &times; 1000 px (Recommended)</MenuItem>
+                    <MenuItem value={1200}>1200 &times; 1200 px</MenuItem>
+                    <MenuItem value={1500}>1500 &times; 1500 px</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 6 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  type="number"
+                  label="Subject Zoom / Frame Fill (%)"
+                  inputProps={{ min: 70, max: 95, step: 2 }}
+                  value={aiFillPercent}
+                  onChange={(e) =>
+                    setAiFillPercent(Math.min(95, Math.max(70, Number(e.target.value) || 88)))
+                  }
+                  helperText="Default 88% leaves a clean 6% white border"
+                />
+              </Grid>
+            </Grid>
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={aiPreferCandidate}
+                  onChange={(e) => setAiPreferCandidate(e.target.checked)}
+                />
+              }
+              label="Prefer staged supplier candidate image when present (otherwise use current WooCommerce image)"
+            />
+            <FormControlLabel
+              control={
+                <Switch
+                  checked={aiAutoApply}
+                  onChange={(e) => setAiAutoApply(e.target.checked)}
+                />
+              }
+              label={
+                <Box>
+                  <Typography variant="body2" fontWeight={600}>
+                    Auto-apply optimised images immediately to WordPress
+                  </Typography>
+                  <Typography variant="caption" color="text.secondary">
+                    When off (recommended), Vertex AI stages a side-by-side preview proposal so you can review before clicking Approve &amp; Apply. Rollback is always preserved either way.
+                  </Typography>
+                </Box>
+              }
+            />
+            <TextField
+              fullWidth
+              multiline
+              minRows={2}
+              size="small"
+              label="Optional Additional Prompt Instruction"
+              placeholder="e.g. Keep seed packet text untouched, remove paring knife and cloth props"
+              value={aiCustomPrompt}
+              onChange={(e) => setAiCustomPrompt(e.target.value)}
+            />
+          </Stack>
+        </DialogContent>
+        <DialogActions sx={{ justifyContent: "space-between", px: 3 }}>
+          <Typography variant="caption" color="text.secondary">
+            {selectedItems.length > 0
+              ? `${selectedItems.length} row(s) currently selected`
+              : "Select rows in the table to run a batch"}
+          </Typography>
+          <Stack direction="row" spacing={1}>
+            <Button onClick={() => setAiDialogOpen(false)}>Close</Button>
+            {selectedItems.length > 0 && (
+              <Button
+                variant="contained"
+                color="secondary"
+                onClick={() => handleBatchAiOptimize(selectedItems)}
+              >
+                {aiAutoApply
+                  ? `Optimise & Apply (${selectedItems.length})`
+                  : `Stage AI Previews (${selectedItems.length})`}
+              </Button>
+            )}
+          </Stack>
+        </DialogActions>
+      </Dialog>
 
       {/* Non-layout-shifting Background Sync Toast */}
         </>

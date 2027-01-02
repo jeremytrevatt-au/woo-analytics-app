@@ -41,6 +41,7 @@ import {
   generateSeedProposalSeo,
   getSeedHarvesterOverview,
   listSeedHarvesterProposals,
+  optimizeSeedProposalImage,
   runSeedHarvesterSync,
   SeedAvailabilityChange,
   SeedHarvesterOverview,
@@ -343,6 +344,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
         auto_sku_mapping_min_confidence: cfg.auto_sku_mapping_min_confidence ?? 0.9,
         auto_apply_new_products: cfg.auto_apply_new_products ?? false,
         use_vertex_ai_copy: cfg.use_vertex_ai_copy ?? true,
+        auto_optimize_new_product_images: cfg.auto_optimize_new_product_images ?? false,
         send_digest_notifications: cfg.send_digest_notifications ?? true,
         notification_recipient: cfg.notification_recipient ?? "",
       });
@@ -426,6 +428,35 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
     } finally {
       setSavingEdit(false);
     }
+  };
+
+  const handleAiOptimizeSeedImage = (item: SeedProposalItem) => {
+    const pid = item.proposal_id;
+    setRowBusy((prev) => ({ ...prev, [pid]: "Vertex AI White BG + Zoom..." }));
+    void (async () => {
+      try {
+        const updated = await optimizeSeedProposalImage(pid, { include_gallery: true });
+        setProposals((prev) => prev.map((p) => (p.proposal_id === pid ? updated : p)));
+        if (editItem?.proposal_id === pid) {
+          setEditItem(updated);
+        }
+        setToast({
+          severity: "success",
+          message: `Optimised supplier image(s) onto pure white #FFFFFF studio background (1000×1000px zoomed) for "${item.title}".`,
+        });
+      } catch (err) {
+        setToast({
+          severity: "error",
+          message: err instanceof Error ? err.message : "Vertex AI image optimisation failed.",
+        });
+      } finally {
+        setRowBusy((prev) => {
+          const next = { ...prev };
+          delete next[pid];
+          return next;
+        });
+      }
+    })();
   };
 
   const handleAiRefineSeo = (item: SeedProposalItem) => {
@@ -1160,7 +1191,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                             </Button>
                           </Stack>
                           {item.proposal_type === "new_product" && (
-                            <Stack direction="row" spacing={0.75} justifyContent="flex-end">
+                            <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" sx={{ gap: 0.5 }}>
                               <Button
                                 size="small"
                                 variant="outlined"
@@ -1176,6 +1207,18 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                               >
                                 Vertex AI Copy &amp; SEO
                               </Button>
+                              {(item.image_url || item.payload?.image_url) && (
+                                <Button
+                                  size="small"
+                                  variant={item.payload?.ai_optimized_image ? "contained" : "outlined"}
+                                  color="secondary"
+                                  onClick={() => handleAiOptimizeSeedImage(item)}
+                                >
+                                  {item.payload?.ai_optimized_image
+                                    ? "AI Studio Image ✓"
+                                    : "AI White BG + Zoom"}
+                                </Button>
+                              )}
                             </Stack>
                           )}
                         </Stack>
@@ -1349,6 +1392,21 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                       />
                     }
                     label="Use Vertex AI (Gemini) to author SEO-friendly product descriptions, short descriptions & Rank Math metadata"
+                  />
+                  <FormControlLabel
+                    control={
+                      <Switch
+                        checked={Boolean(pricingDraft.auto_optimize_new_product_images)}
+                        onChange={(e) =>
+                          setPricingDraft((prev) =>
+                            prev
+                              ? { ...prev, auto_optimize_new_product_images: e.target.checked }
+                              : prev
+                          )
+                        }
+                      />
+                    }
+                    label="Auto-optimise new product supplier images with Vertex AI (pure #FFFFFF background & 88% zoom, 1000×1000px)"
                   />
                   <FormControlLabel
                     control={
