@@ -6,6 +6,7 @@ import ProductHarvesterPage from "./ProductHarvesterPage";
 vi.mock("../api/harvesterApi", () => ({
   getHarvesterOverview: vi.fn(),
   getHarvesterBacklog: vi.fn(),
+  buildIstockSearchUrl: vi.fn((t: string) => `https://www.istockphoto.com/search/2/image?mediatype=photography&phrase=${encodeURIComponent(t || "microgreens")}`),
   syncHarvesterSource: vi.fn(),
   autoMatchHarvesterProposals: vi.fn(),
   applyHarvesterProposal: vi.fn(),
@@ -28,6 +29,8 @@ vi.mock("../api/harvesterApi", () => ({
   updateSeedPricingConfig: vi.fn(),
   generateSeedProposalSeo: vi.fn(),
   optimizeSeedProposalImage: vi.fn(),
+  revertSeedProposalImage: vi.fn(),
+  uploadSeedProposalImage: vi.fn(),
   notifyHarvesterBellRefresh: vi.fn(),
 }));
 
@@ -352,7 +355,7 @@ describe("ProductHarvesterPage", () => {
       await waitFor(() => {
         expect(screen.getByText("APPLIED")).toBeInTheDocument();
         expect(screen.getByText("Was 300×200px")).toBeInTheDocument();
-        expect(screen.getByRole("button", { name: /Rollback/i })).toBeInTheDocument();
+        expect(screen.getAllByRole("button", { name: /Revert to Original/i }).length).toBeGreaterThan(0);
       });
 
       expect(harvesterApi.getHarvesterBacklog).toHaveBeenCalledTimes(1);

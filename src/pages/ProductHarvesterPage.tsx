@@ -43,6 +43,7 @@ import {
   aiOptimizeHarvesterImage,
   applyHarvesterProposal,
   autoMatchHarvesterProposals,
+  buildIstockSearchUrl,
   bulkApplyHarvesterProposals,
   createHarvesterProposalFromSourceProduct,
   createHarvesterProposalFromUrl,
@@ -243,6 +244,7 @@ export default function ProductHarvesterPage() {
   const [drawerSearchResults, setDrawerSearchResults] = useState<HarvesterSourceSearchItem[]>([]);
   const [drawerSearching, setDrawerSearching] = useState(false);
   const [drawerUrl, setDrawerUrl] = useState("");
+  const [drawerIstockPhrase, setDrawerIstockPhrase] = useState("");
   const [dragActive, setDragActive] = useState(false);
 
   const hasLoadedOnceRef = useRef(false);
@@ -501,6 +503,36 @@ export default function ProductHarvesterPage() {
         void refreshOverviewSilent();
       } catch (err) {
         const msg = err instanceof Error ? err.message : "Failed to reject proposal.";
+        setRowStatus(rowKey, { syncing: false, label: "", error: msg });
+        setToast({ severity: "error", message: msg });
+      }
+    });
+  };
+
+  const handleRevertDraftToOriginal = (item: HarvesterBacklogItem, proposalId: string) => {
+    const rowKey = getRowKey(item);
+    setRowStatus(rowKey, { syncing: true, label: "Reverting to original..." });
+
+    enqueueBackgroundTask(async () => {
+      try {
+        await updateHarvesterProposal(proposalId, { status: "rejected" });
+        setItems((prev) =>
+          prev.map((it) => (getRowKey(it) === rowKey ? { ...it, proposal: null } : it))
+        );
+        setSelectedRowKeys((prev) => {
+          if (!prev[rowKey]) return prev;
+          const next = { ...prev };
+          delete next[rowKey];
+          return next;
+        });
+        setRowStatus(rowKey, null);
+        setToast({
+          severity: "info",
+          message: `Reverted "${item.title}" to its original image.`,
+        });
+        void refreshOverviewSilent();
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to revert candidate.";
         setRowStatus(rowKey, { syncing: false, label: "", error: msg });
         setToast({ severity: "error", message: msg });
       }
@@ -939,6 +971,13 @@ export default function ProductHarvesterPage() {
       .join(" ");
     setDrawerQuery(cleanQ);
     setDrawerUrl("");
+    setDrawerIstockPhrase(
+      item.base_title
+        .replace(/\b(?:Bootstrap Farmer|Greenstalk|Ladbrooke|Ausallium|Happy Valley|Seedmart)\b/gi, "")
+        .replace(/[|]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+    );
     setDrawerSearchResults([]);
   };
 
@@ -1813,7 +1852,7 @@ export default function ProductHarvesterPage() {
                     <TableCell align="right">
                       <Stack spacing={0.75} alignItems="flex-end">
                         {prop && (prop.status === "draft" || prop.status === "approved") && (
-                          <Stack direction="row" spacing={0.75}>
+                          <Stack direction="row" spacing={0.75} flexWrap="wrap" justifyContent="flex-end">
                             <Button
                               size="small"
                               variant="contained"
@@ -1825,11 +1864,12 @@ export default function ProductHarvesterPage() {
                             </Button>
                             <Button
                               size="small"
-                              color="error"
+                              color="warning"
+                              variant="outlined"
                               disabled={isRowSyncing || Boolean(busyMessage)}
-                              onClick={() => handleRejectSingle(item, prop.proposal_id)}
+                              onClick={() => handleRevertDraftToOriginal(item, prop.proposal_id)}
                             >
-                              Reject
+                              Revert to Original
                             </Button>
                           </Stack>
                         )}
@@ -1841,10 +1881,10 @@ export default function ProductHarvesterPage() {
                             disabled={isRowSyncing || Boolean(busyMessage)}
                             onClick={() => handleRollbackSingle(item, prop.proposal_id)}
                           >
-                            Rollback
+                            Revert to Original
                           </Button>
                         )}
-                        <Tooltip title="Use Vertex AI (gemini-2.5-flash-image) to isolate the product onto a pure #FFFFFF white background and zoom in">
+                        <Tooltip title="Strict non-creative background removal: keeps every item in the original photo intact, makes the background pure #FFFFFF white, and zooms in">
                           <span>
                             <Button
                               size="small"
@@ -1857,7 +1897,18 @@ export default function ProductHarvesterPage() {
                             </Button>
                           </span>
                         </Tooltip>
-                        <Stack direction="row" spacing={0.75}>
+                        <Stack direction="row" spacing={0.75} flexWrap="wrap" justifyContent="flex-end" sx={{ gap: 0.5 }}>
+                          <Button
+                            size="small"
+                            variant="outlined"
+                            color="warning"
+                            href={buildIstockSearchUrl(item.base_title || item.title)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            disabled={isRowSyncing || Boolean(busyMessage)}
+                          >
+                            Find on iStock &#8599;
+                          </Button>
                           <Button
                             size="small"
                             variant="outlined"
@@ -2061,10 +2112,60 @@ export default function ProductHarvesterPage() {
 
             <Divider />
 
+            {/* Option 0: Licensed iStock Search & Upload */}
+            <Box>
+              <Typography variant="subtitle2" fontWeight={700} gutterBottom>
+                Option 1: Find Alternative on iStock &amp; Upload
+              </Typography>
+              <Typography variant="caption" color="text.secondary" display="block" sx={{ mb: 1 }}>
+                Open iStock photography search with your licensed account, download the high-res image, then upload it directly here:
+              </Typography>
+              <Stack direction="row" spacing={1} sx={{ mb: 1 }}>
+                <TextField
+                  fullWidth
+                  size="small"
+                  label="iStock Search Phrase"
+                  value={drawerIstockPhrase}
+                  onChange={(e) => setDrawerIstockPhrase(e.target.value)}
+                />
+                <Button
+                  variant="outlined"
+                  color="warning"
+                  href={`https://www.istockphoto.com/search/2/image?mediatype=photography&phrase=${encodeURIComponent(
+                    drawerIstockPhrase.trim() || drawerItem.base_title || drawerItem.title
+                  )}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  sx={{ whiteSpace: "nowrap" }}
+                >
+                  Open iStock &#8599;
+                </Button>
+              </Stack>
+              <Button variant="contained" size="small" component="label">
+                Upload Downloaded iStock Image...
+                <input
+                  type="file"
+                  hidden
+                  accept="image/jpeg,image/png,image/webp"
+                  onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                    const f = e.target.files?.[0];
+                    if (f && drawerItem) {
+                      const target = drawerItem;
+                      setDrawerItem(null);
+                      void handleSingleFileUpload(target, f);
+                      e.target.value = "";
+                    }
+                  }}
+                />
+              </Button>
+            </Box>
+
+            <Divider />
+
             {/* Option A: Paste Product Page or Direct Image URL */}
             <Box>
               <Typography variant="subtitle2" fontWeight={700} gutterBottom>
-                Option 1: Paste Any Supplier Product or Image URL
+                Option 2: Paste Any Supplier Product or Image URL
               </Typography>
               <Stack direction="row" spacing={1}>
                 <TextField
@@ -2089,7 +2190,7 @@ export default function ProductHarvesterPage() {
             {/* Option B: Search Synced Supplier Catalogues */}
             <Box>
               <Typography variant="subtitle2" fontWeight={700} gutterBottom>
-                Option 2: Search Supplier Catalogue
+                Option 3: Search Supplier Catalogue
               </Typography>
               <Stack direction="row" spacing={1} sx={{ mb: 1.5 }}>
                 <FormControl size="small" sx={{ minWidth: 165 }}>

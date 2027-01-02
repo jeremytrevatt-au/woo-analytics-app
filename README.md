@@ -1130,6 +1130,14 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
 
+## 2027-01-02 05:25 UTC — Revert to Original, Find on iStock & Upload controls across both Harvester tabs
+
+1. TODOs completed since the previous main push:
+   1. Added **Revert to Original** across both **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`, restoring `original_supplier_image_url`) and **GMC Image Replacements & AI Studio** (`ProductHarvesterPage.tsx`, discarding staged drafts or rolling back applied WordPress attachments).
+   2. Added **Find on iStock ↗** (`buildIstockSearchUrl` in `harvesterApi.ts`) and direct **Upload Image** controls on both tabs (including inside the Seed Proposal Edit modal and Image Replacement drawer), plus category chips, editable category selector, and `visual_subject_note` warning banners for bulb-onion / non-microgreen supplier varieties.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
 ## 2027-01-02 03:25 UTC — Seed & Supplier Sync UI, Default SKU Prefix, Notification Bell & Editable Sync Preferences
 
 1. TODOs completed since the previous main push:
@@ -1147,5 +1155,13 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
 1. TODOs completed since the previous main push:
    1. Updated `/product-harvester` (`ProductHarvesterPage.tsx`, `harvesterApi.ts`) with full-catalogue scopes (`All Published Primary Images` and `All Published Primary + Gallery Images` including `>=500px` products), post ID search & WP Edit deep links, client-side pagination (`25/50/100/250`), universal row checkboxes, per-row **AI White BG + Zoom**, batch **Stage AI White BG + Zoom (N)** / **AI Optimise & Apply Immediately (N)** streaming concurrently in the background without page reloads, and **AI Studio Settings** (target square resolution `800–1500px`, subject zoom `%`, candidate vs current source toggle, auto-apply toggle, and custom prompt instructions).
    2. Updated **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`) with per-proposal **AI White BG + Zoom** on `new_product` proposals and the **Auto-optimise new product supplier images with Vertex AI** switch in **Sync Preferences & Pricing**.
+2. Git build reference:
+   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
+## 2027-01-02 05:25 UTC — Revert to Original, Find on iStock & Upload controls across both Harvester tabs
+
+1. TODOs completed since the previous main push:
+   1. Added **Revert to Original** across both **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`, restoring `original_supplier_image_url`) and **GMC Image Replacements & AI Studio** (`ProductHarvesterPage.tsx`, discarding staged drafts or rolling back applied WordPress attachments).
+   2. Added **Find on iStock ↗** (`buildIstockSearchUrl` in `harvesterApi.ts`) and direct **Upload Image** controls on both tabs (including inside the Seed Proposal Edit modal and Image Replacement drawer), plus category chips, editable category selector, and `visual_subject_note` warning banners for bulb-onion / non-microgreen supplier varieties.
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.

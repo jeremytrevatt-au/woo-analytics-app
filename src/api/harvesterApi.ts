@@ -147,6 +147,18 @@ export interface HarvesterSourceSearchItem {
   }>;
 }
 
+export function buildIstockSearchUrl(rawTitle: string): string {
+  const cleaned = (rawTitle || "")
+    .replace(/\b(?:BSF|GS|LB|LAD|QP|SD-[A-Z]{2})-[A-Z0-9-]+\b/gi, " ")
+    .replace(/\b\d+(?:\.\d+)?\s*(?:kg|kilograms?|g|gm|grams?|mm|cm|inch|pack|set|tray|trays)\b/gi, " ")
+    .replace(/\b(?:Bootstrap Farmer|GreenStalk|Greenstalk|Ladbrooke|Ausallium|Happy Valley|Seedmart|Natural Yield)\b/gi, " ")
+    .replace(/[|–—()/,-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const phrase = cleaned || rawTitle.trim() || "microgreens";
+  return `https://www.istockphoto.com/search/2/image?mediatype=photography&phrase=${encodeURIComponent(phrase)}`;
+}
+
 export function getHarvesterOverview(): Promise<HarvesterOverview> {
   return fetchJson<HarvesterOverview>("/api/v1/harvester/overview");
 }
@@ -648,4 +660,34 @@ export function optimizeSeedProposalImage(
       body: JSON.stringify(payload ?? {}),
     }
   );
+}
+
+export async function revertSeedProposalImage(proposalId: string): Promise<SeedProposalItem> {
+  const res = await fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/revert-image`,
+    {
+      method: "POST",
+    }
+  );
+  notifyHarvesterBellRefresh();
+  return res;
+}
+
+export async function uploadSeedProposalImage(
+  proposalId: string,
+  payload: {
+    filename: string;
+    image_base64: string;
+    alt_text?: string;
+  }
+): Promise<SeedProposalItem> {
+  const res = await fetchJson<SeedProposalItem>(
+    `/api/v1/harvester/seed/proposals/${encodeURIComponent(proposalId)}/upload-image`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+  notifyHarvesterBellRefresh();
+  return res;
 }

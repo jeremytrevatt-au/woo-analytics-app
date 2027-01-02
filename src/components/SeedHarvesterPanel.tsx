@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -37,11 +37,13 @@ import {
 } from "@mui/material";
 import {
   applySeedHarvesterProposal,
+  buildIstockSearchUrl,
   bulkApplySeedHarvesterProposals,
   generateSeedProposalSeo,
   getSeedHarvesterOverview,
   listSeedHarvesterProposals,
   optimizeSeedProposalImage,
+  revertSeedProposalImage,
   runSeedHarvesterSync,
   SeedAvailabilityChange,
   SeedHarvesterOverview,
@@ -51,6 +53,7 @@ import {
   syncHarvesterSource,
   updateSeedHarvesterProposal,
   updateSeedPricingConfig,
+  uploadSeedProposalImage,
 } from "../api/harvesterApi";
 
 const PROPOSAL_TYPE_LABELS: Record<string, string> = {
@@ -108,10 +111,11 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
   const [pricingDraft, setPricingDraft] = useState<SeedPricingConfig | null>(null);
   const [savingPricing, setSavingPricing] = useState(false);
 
-  // Copy, Shipping & Rank Math SEO Editor Modal for new_product proposals
+  // Copy, Category, Image & Rank Math SEO Editor Modal for new_product proposals
   const [editItem, setEditItem] = useState<SeedProposalItem | null>(null);
   const [editTitle, setEditTitle] = useState("");
   const [editSku, setEditSku] = useState("");
+  const [editCategory, setEditCategory] = useState("Microgreen Seeds");
   const [editGroupName, setEditGroupName] = useState("");
   const [editShortDesc, setEditShortDesc] = useState("");
   const [editFullDesc, setEditFullDesc] = useState("");
@@ -379,6 +383,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
     setEditItem(item);
     setEditTitle(String(p.title || item.title || ""));
     setEditSku(String(p.parent_sku || item.sku || ""));
+    setEditCategory(String(p.category_name || "Microgreen Seeds"));
     setEditGroupName(String(p.wsvi_group_name || `All ${p.title || item.title}`));
     setEditShortDesc(String(p.short_description || ""));
     setEditFullDesc(String(p.description || ""));
@@ -396,6 +401,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
         ...(editItem.payload || {}),
         title: editTitle.trim(),
         parent_sku: editSku.trim(),
+        category_name: editCategory.trim() || "Microgreen Seeds",
         wsvi_group_name: editGroupName.trim() || `All ${editTitle.trim()}`,
         short_description: editShortDesc,
         description: editFullDesc,
@@ -427,6 +433,113 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
       });
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const handleRevertSeedImage = (item: SeedProposalItem) => {
+    const pid = item.proposal_id;
+    setRowBusy((prev) => ({ ...prev, [pid]: "Reverting to original..." }));
+    void (async () => {
+      try {
+        const updated = await revertSeedProposalImage(pid);
+        setProposals((prev) => prev.map((p) => (p.proposal_id === pid ? updated : p)));
+        if (editItem?.proposal_id === pid) {
+          setEditItem(updated);
+        }
+        setToast({
+          severity: "info",
+          message: `Reverted "${item.title}" back to the original supplier image.`,
+        });
+      } catch (err) {
+        setToast({
+          severity: "error",
+          message: err instanceof Error ? err.message : "Failed to revert image.",
+        });
+      } finally {
+        setRowBusy((prev) => {
+          const next = { ...prev };
+          delete next[pid];
+          return next;
+        });
+      }
+    })();
+  };
+
+  const handleUploadSeedImageFile = async (item: SeedProposalItem, file: File) => {
+    const pid = item.proposal_id;
+    setRowBusy((prev) => ({ ...prev, [pid]: "Uploading replacement image..." }));
+    try {
+      const rawDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error(`Failed to read ${file.name}`));
+        reader.onload = () => resolve(String(reader.result || ""));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onerror = () => reject(new Error(`${file.name} is not a valid image.`));
+        el.onload = () => resolve(el);
+        el.src = rawDataUrl;
+      });
+
+      if (img.naturalWidth < 500 || img.naturalHeight < 500) {
+        throw new Error(
+          `"${file.name}" is ${img.naturalWidth}×${img.naturalHeight}px — must be at least 500×500px.`
+        );
+      }
+
+      let finalDataUrl = rawDataUrl;
+      let finalFilename = file.name;
+      if ((img.naturalWidth > 1800 || img.naturalHeight > 1800) && typeof document !== "undefined") {
+        try {
+          const scale = Math.min(1800 / img.naturalWidth, 1800 / img.naturalHeight);
+          const tw = Math.max(500, Math.round(img.naturalWidth * scale));
+          const th = Math.max(500, Math.round(img.naturalHeight * scale));
+          const canvas = document.createElement("canvas");
+          canvas.width = tw;
+          canvas.height = th;
+          const ctx = canvas.getContext("2d");
+          if (ctx) {
+            ctx.drawImage(img, 0, 0, tw, th);
+            const outMime = file.type === "image/png" || file.type === "image/webp" ? "image/webp" : "image/jpeg";
+            const scaled = canvas.toDataURL(outMime, 0.9);
+            if (scaled.startsWith("data:image/")) {
+              finalDataUrl = scaled;
+              finalFilename =
+                file.name.replace(/\.(jpe?g|png|webp)$/i, "") +
+                (outMime === "image/webp" ? ".webp" : ".jpg");
+            }
+          }
+        } catch {
+          // Keep rawDataUrl fallback
+        }
+      }
+
+      const updated = await uploadSeedProposalImage(pid, {
+        filename: finalFilename,
+        image_base64: finalDataUrl,
+        alt_text: String(item.payload?.seo?.thumbnail_alt || item.title),
+      });
+      setProposals((prev) => prev.map((p) => (p.proposal_id === pid ? updated : p)));
+      if (editItem?.proposal_id === pid) {
+        setEditItem(updated);
+      }
+      setToast({
+        severity: "success",
+        message: `Uploaded "${finalFilename}" onto "${item.title}".`,
+      });
+    } catch (err) {
+      setToast({
+        severity: "error",
+        message: err instanceof Error ? err.message : "Image upload failed.",
+      });
+    } finally {
+      setRowBusy((prev) => {
+        const next = { ...prev };
+        delete next[pid];
+        return next;
+      });
     }
   };
 
@@ -496,6 +609,9 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
       const up = updated.payload || {};
       const useo = up.seo || {};
       setEditItem(updated);
+      setEditTitle(String(up.title || updated.title || ""));
+      setEditCategory(String(up.category_name || "Microgreen Seeds"));
+      setEditGroupName(String(up.wsvi_group_name || `All ${up.title || updated.title}`));
       setEditShortDesc(String(up.short_description || ""));
       setEditFullDesc(String(up.description || ""));
       setEditFocusKw(String(useo.rank_math_focus_keyword || ""));
@@ -1123,6 +1239,18 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                               variant="outlined"
                               label={item.supplier_name || item.source_key}
                             />
+                            {item.payload?.category_name && (
+                              <Chip
+                                size="small"
+                                color={
+                                  item.payload.category_name === "Microgreen Seeds"
+                                    ? "default"
+                                    : "warning"
+                                }
+                                variant="outlined"
+                                label={String(item.payload.category_name)}
+                              />
+                            )}
                             {item.sku && (
                               <Chip
                                 size="small"
@@ -1160,6 +1288,14 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                           )}
                         </Stack>
                         <Typography variant="body2">{item.summary_text}</Typography>
+                        {item.payload?.visual_subject_note && (
+                          <Alert severity="warning" sx={{ py: 0, px: 1 }}>
+                            <Typography variant="caption">
+                              <strong>Image / Variety Note:</strong>{" "}
+                              {String(item.payload.visual_subject_note)}
+                            </Typography>
+                          </Alert>
+                        )}
                         {renderProposalDetails(item)}
                       </Stack>
                     </TableCell>
@@ -1191,34 +1327,78 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                             </Button>
                           </Stack>
                           {item.proposal_type === "new_product" && (
-                            <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" sx={{ gap: 0.5 }}>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                onClick={() => openEditProposalModal(item)}
-                              >
-                                Edit Copy &amp; SEO
-                              </Button>
-                              <Button
-                                size="small"
-                                variant="outlined"
-                                color="secondary"
-                                onClick={() => handleAiRefineSeo(item)}
-                              >
-                                Vertex AI Copy &amp; SEO
-                              </Button>
-                              {(item.image_url || item.payload?.image_url) && (
+                            <Stack spacing={0.5} alignItems="flex-end">
+                              <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" sx={{ gap: 0.5 }}>
                                 <Button
                                   size="small"
-                                  variant={item.payload?.ai_optimized_image ? "contained" : "outlined"}
-                                  color="secondary"
-                                  onClick={() => handleAiOptimizeSeedImage(item)}
+                                  variant="outlined"
+                                  onClick={() => openEditProposalModal(item)}
                                 >
-                                  {item.payload?.ai_optimized_image
-                                    ? "AI Studio Image ✓"
-                                    : "AI White BG + Zoom"}
+                                  Edit Details &amp; SEO
                                 </Button>
-                              )}
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  color="secondary"
+                                  onClick={() => handleAiRefineSeo(item)}
+                                >
+                                  Vertex AI Copy &amp; SEO
+                                </Button>
+                              </Stack>
+                              <Stack direction="row" spacing={0.75} justifyContent="flex-end" flexWrap="wrap" sx={{ gap: 0.5 }}>
+                                {(item.image_url || item.payload?.image_url) && (
+                                  <Button
+                                    size="small"
+                                    variant={item.payload?.ai_optimized_image ? "contained" : "outlined"}
+                                    color="secondary"
+                                    onClick={() => handleAiOptimizeSeedImage(item)}
+                                  >
+                                    {item.payload?.ai_optimized_image
+                                      ? "AI Studio Image ✓"
+                                      : "AI White BG + Zoom"}
+                                  </Button>
+                                )}
+                                {Boolean(
+                                  item.payload?.original_supplier_image_url &&
+                                    (item.payload?.ai_optimized_image ||
+                                      item.payload?.custom_uploaded_image ||
+                                      item.payload.original_supplier_image_url !== item.image_url)
+                                ) && (
+                                  <Button
+                                    size="small"
+                                    variant="outlined"
+                                    color="warning"
+                                    onClick={() => handleRevertSeedImage(item)}
+                                  >
+                                    Revert to Original
+                                  </Button>
+                                )}
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  color="warning"
+                                  href={buildIstockSearchUrl(item.title)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
+                                  Find on iStock &#8599;
+                                </Button>
+                                <Button size="small" variant="outlined" component="label">
+                                  Upload Image
+                                  <input
+                                    type="file"
+                                    hidden
+                                    accept="image/jpeg,image/png,image/webp"
+                                    onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                                      const f = e.target.files?.[0];
+                                      if (f) {
+                                        void handleUploadSeedImageFile(item, f);
+                                        e.target.value = "";
+                                      }
+                                    }}
+                                  />
+                                </Button>
+                              </Stack>
                             </Stack>
                           )}
                         </Stack>
@@ -1604,18 +1784,133 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
         </DialogActions>
       </Dialog>
 
-      {/* Edit New Product Copy, WSVI Group & Rank Math SEO Dialog */}
+      {/* Edit New Product Copy, Image, WSVI Group & Rank Math SEO Dialog */}
       <Dialog
         open={Boolean(editItem)}
         onClose={() => setEditItem(null)}
         maxWidth="md"
         fullWidth
       >
-        <DialogTitle>Edit New Seed Product Details &amp; Rank Math SEO</DialogTitle>
+        <DialogTitle>Edit New Product Details, Image &amp; Rank Math SEO</DialogTitle>
         <DialogContent dividers>
           <Stack spacing={2} sx={{ mt: 0.5 }}>
+            {editItem && (
+              <Paper variant="outlined" sx={{ p: 1.5, bgcolor: "grey.50" }}>
+                <Stack
+                  direction={{ xs: "column", sm: "row" }}
+                  spacing={2}
+                  alignItems={{ xs: "flex-start", sm: "center" }}
+                  justifyContent="space-between"
+                >
+                  <Stack direction="row" spacing={1.5} alignItems="center">
+                    {editItem.image_url && (
+                      <Box
+                        component="img"
+                        src={editItem.image_url}
+                        alt={editTitle}
+                        sx={{
+                          width: 84,
+                          height: 84,
+                          objectFit: "contain",
+                          bgcolor: "common.white",
+                          borderRadius: 1,
+                          border: "1px solid",
+                          borderColor: "divider",
+                        }}
+                      />
+                    )}
+                    {editItem.payload?.original_supplier_image_url &&
+                      editItem.payload.original_supplier_image_url !== editItem.image_url && (
+                        <Box>
+                          <Typography variant="caption" color="text.secondary" display="block">
+                            Original Supplier Photo:
+                          </Typography>
+                          <Box
+                            component="img"
+                            src={String(editItem.payload.original_supplier_image_url)}
+                            alt="Original supplier"
+                            sx={{
+                              width: 56,
+                              height: 56,
+                              objectFit: "cover",
+                              borderRadius: 1,
+                              border: "1px solid",
+                              borderColor: "divider",
+                            }}
+                          />
+                        </Box>
+                      )}
+                    <Box>
+                      <Typography variant="subtitle2" fontWeight={700}>
+                        Product Image Controls
+                      </Typography>
+                      {editItem.payload?.visual_subject_note && (
+                        <Typography variant="caption" color="warning.dark" display="block">
+                          {String(editItem.payload.visual_subject_note)}
+                        </Typography>
+                      )}
+                    </Box>
+                  </Stack>
+                  <Stack direction="row" spacing={0.75} flexWrap="wrap" sx={{ gap: 0.5 }}>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="secondary"
+                      disabled={Boolean(rowBusy[editItem.proposal_id])}
+                      onClick={() => handleAiOptimizeSeedImage(editItem)}
+                    >
+                      AI White BG + Zoom
+                    </Button>
+                    {Boolean(
+                      editItem.payload?.original_supplier_image_url &&
+                        editItem.payload.original_supplier_image_url !== editItem.image_url
+                    ) && (
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="warning"
+                        disabled={Boolean(rowBusy[editItem.proposal_id])}
+                        onClick={() => handleRevertSeedImage(editItem)}
+                      >
+                        Revert to Original
+                      </Button>
+                    )}
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="warning"
+                      href={buildIstockSearchUrl(editTitle || editItem.title)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      Find on iStock &#8599;
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      component="label"
+                      disabled={Boolean(rowBusy[editItem.proposal_id])}
+                    >
+                      Upload Image
+                      <input
+                        type="file"
+                        hidden
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={(e: ChangeEvent<HTMLInputElement>) => {
+                          const f = e.target.files?.[0];
+                          if (f && editItem) {
+                            void handleUploadSeedImageFile(editItem, f);
+                            e.target.value = "";
+                          }
+                        }}
+                      />
+                    </Button>
+                  </Stack>
+                </Stack>
+              </Paper>
+            )}
             <Grid container spacing={2}>
-              <Grid size={{ xs: 12, sm: 5 }}>
+              <Grid size={{ xs: 12, sm: 4 }}>
                 <TextField
                   fullWidth
                   size="small"
@@ -1624,7 +1919,7 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                   onChange={(e) => setEditTitle(e.target.value)}
                 />
               </Grid>
-              <Grid size={{ xs: 12, sm: 3 }}>
+              <Grid size={{ xs: 12, sm: 2.5 }}>
                 <TextField
                   fullWidth
                   size="small"
@@ -1633,7 +1928,25 @@ export default function SeedHarvesterPanel({ initialTypeFilter = "" }: Props) {
                   onChange={(e) => setEditSku(e.target.value.toUpperCase())}
                 />
               </Grid>
-              <Grid size={{ xs: 12, sm: 4 }}>
+              <Grid size={{ xs: 12, sm: 2.5 }}>
+                <FormControl fullWidth size="small">
+                  <InputLabel>Category</InputLabel>
+                  <Select
+                    label="Category"
+                    value={editCategory}
+                    onChange={(e) => setEditCategory(e.target.value)}
+                  >
+                    <MenuItem value="Microgreen Seeds">Microgreen Seeds</MenuItem>
+                    <MenuItem value="Sprouting Seeds">Sprouting Seeds</MenuItem>
+                    <MenuItem value="Vegetable Seeds">Vegetable Seeds</MenuItem>
+                    <MenuItem value="Herb Seeds">Herb Seeds</MenuItem>
+                    <MenuItem value="Green Manure Seeds">Green Manure Seeds</MenuItem>
+                    <MenuItem value="Onion Bulbs">Onion Bulbs</MenuItem>
+                    <MenuItem value="Seeds">Seeds</MenuItem>
+                  </Select>
+                </FormControl>
+              </Grid>
+              <Grid size={{ xs: 12, sm: 3 }}>
                 <TextField
                   fullWidth
                   size="small"
