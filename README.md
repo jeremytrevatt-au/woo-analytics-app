@@ -1122,22 +1122,6 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
 
-## 2027-01-02 04:15 UTC — Vertex AI Product Image Studio UI (individual & batch white background + zoom)
-
-1. TODOs completed since the previous main push:
-   1. Updated `/product-harvester` (`ProductHarvesterPage.tsx`, `harvesterApi.ts`) with full-catalogue scopes (`All Published Primary Images` and `All Published Primary + Gallery Images` including `>=500px` products), post ID search & WP Edit deep links, client-side pagination (`25/50/100/250`), universal row checkboxes, per-row **AI White BG + Zoom**, batch **Stage AI White BG + Zoom (N)** / **AI Optimise & Apply Immediately (N)** streaming concurrently in the background without page reloads, and **AI Studio Settings** (target square resolution `800–1500px`, subject zoom `%`, candidate vs current source toggle, auto-apply toggle, and custom prompt instructions).
-   2. Updated **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`) with per-proposal **AI White BG + Zoom** on `new_product` proposals and the **Auto-optimise new product supplier images with Vertex AI** switch in **Sync Preferences & Pricing**.
-2. Git build reference:
-   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
-
-## 2027-01-02 05:25 UTC — Revert to Original, Find on iStock & Upload controls across both Harvester tabs
-
-1. TODOs completed since the previous main push:
-   1. Added **Revert to Original** across both **Seed & Supplier Sync** (`SeedHarvesterPanel.tsx`, restoring `original_supplier_image_url`) and **GMC Image Replacements & AI Studio** (`ProductHarvesterPage.tsx`, discarding staged drafts or rolling back applied WordPress attachments).
-   2. Added **Find on iStock ↗** (`buildIstockSearchUrl` in `harvesterApi.ts`) and direct **Upload Image** controls on both tabs (including inside the Seed Proposal Edit modal and Image Replacement drawer), plus category chips, editable category selector, and `visual_subject_note` warning banners for bulb-onion / non-microgreen supplier varieties.
-2. Git build reference:
-   1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
-
 ## 2027-01-02 03:25 UTC — Seed & Supplier Sync UI, Default SKU Prefix, Notification Bell & Editable Sync Preferences
 
 1. TODOs completed since the previous main push:
@@ -1165,3 +1149,24 @@ gcloud compute url-maps invalidate-cdn-cache woo-analytics-url-map --path "/*" -
    2. Added **Find on iStock ↗** (`buildIstockSearchUrl` in `harvesterApi.ts`) and direct **Upload Image** controls on both tabs (including inside the Seed Proposal Edit modal and Image Replacement drawer), plus category chips, editable category selector, and `visual_subject_note` warning banners for bulb-onion / non-microgreen supplier varieties.
 2. Git build reference:
    1. Recorded in this commit and deployed via `deploy/production-cloudbuild.yaml` to Cloud Run `woo-analytics-app`.
+
+## 2027-01-02 09:25 UTC — SKU mapping PO/RRP pricing basis, dual-listed taxonomy chips & 6-pillar sub-category selector
+
+1. TODOs completed since the previous main push:
+   1. Surfaced `[pricing_basis]` provenance (`PO #... ($X/kg)` vs `bulk pack rate ($X/kg)` and `supplier RRP` vs `RRP curve`) on `sku_mapping` proposal rows in `SeedHarvesterPanel.tsx` so operators can verify wholesale cost and RRP curve derivation at a glance. Commit `c49605b` (revision `woo-analytics-app-00277-cjk`).
+   2. Added multi-category `Categories: ...` crossover chips on `new_product` proposal rows and expanded the Seed Proposal Edit modal (`SeedHarvesterPanel.tsx`) with all 19 canonical sub-categories across the 6-pillar **Seeds & Bulbs** hierarchy (*Microgreen Seeds*, *Sprouting Seeds*, *Microgreen Seed Mixes*, *Leafy Greens & Salad Seeds*, *Brassica & Cole Crop Seeds*, *Root Vegetable Seeds*, *Fruiting & Vine Vegetable Seeds*, *Pea, Bean & Legume Seeds*, *Culinary Herb Seeds*, *Medicinal & Tea Herb Seeds*, *Onion Bulbs*, *Garlic Bulbs & Cloves*, *Shallot & Leek Bulbs*, *Allium Seeds*, *Edible Flower Seeds*, *Cut & Cottage Flower Seeds*, *Beneficial Insect & Pollinator Mixes*, *Cover Crop & Green Manure Seeds*, *Pasture, Grazing & Forage Seeds*). Commit `9a26420` (Cloud Build `6be5abae-3dc6-48c8-8445-79be79f93f40`, revision `woo-analytics-app-00278-nnp`, CDN cache invalidated).
+2. Git build reference:
+   1. SKU mapping PO/RRP pricing basis display: `c49605b`.
+   2. 6-pillar sub-category selector & dual-listed taxonomy chips: `9a26420`.
+   3. Deployed production frontend revision: `woo-analytics-app-00278-nnp`.
+   4. This section commit is the push that records them.
+3. New understandings/learnings:
+   1. Showing `pricing_basis` inline next to `Cost` and `Suggested Retail` makes PO wholesale rates vs proportional bulk-pack fallbacks and direct supplier RRP vs curve-interpolated pack sizes immediately auditable without opening the modal.
+4. Understood next steps (remaining TODOs):
+   1. Review and approve remaining supplier proposals and licensed iStock uploads on `/product-harvester`.
+   2. Decide how PO-20260516-2 should show a folder once its PDF can be placed there.
+   3. WPRuby site-count and Labels Pro entitlement for staging is with WPRuby support.
+   4. The print-agent signed release is still open.
+   5. Gmail history-cursor recovery was blocked and is not finished.
+   6. The chat "don't show this again" prompt remains plan only.
+   7. Confirm the Additional Shipping Email Google Doc placeholders match the seven mapped tokens before the first real send.
